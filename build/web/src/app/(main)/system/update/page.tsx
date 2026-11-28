@@ -16,6 +16,9 @@ import { api } from "@/lib/api";
 import type { UpdateConfig, UpdateMode, UpdateStatus } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
+const UPDATE_AUTO_CHECK_KEY = "artex.update.lastCheck";
+const UPDATE_AUTO_CHECK_TTL = 10 * 60 * 1000; // 10 minutes; manual check always forces
+
 function fmtTime(value: string): string {
   if (!value) return "—";
   const n = Date.parse(value);
@@ -33,6 +36,7 @@ export default function SystemUpdatePage() {
   const [status, setStatus] = React.useState<UpdateStatus | null>(null);
   const [loaded, setLoaded] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
+  const [checking, setChecking] = React.useState(false);
   const [repo, setRepo] = React.useState("");
   const [branch, setBranch] = React.useState("main");
   const [mode, setMode] = React.useState<UpdateMode>("release");
@@ -51,9 +55,42 @@ export default function SystemUpdatePage() {
       .finally(() => setLoaded(true));
   }, []);
 
+  // Auto-check GitHub once shortly after opening the page. The timestamp keeps
+  // repeated visits inside the TTL from hitting the GitHub API every time; the
+  // Check button and a config save always force a fresh check.
+  const runCheck = React.useCallback((force: boolean) => {
+    if (!force) {
+      let last = 0;
+      try {
+        last = Number(window.localStorage.getItem(UPDATE_AUTO_CHECK_KEY) ?? 0);
+      } catch {
+        // storage blocked: fall through and check
+      }
+      if (Date.now() - last < UPDATE_AUTO_CHECK_TTL) return;
+    }
+    setChecking(true);
+    api
+      .updateCheck()
+      .then((s) => {
+        setStatus(s);
+        try {
+          window.localStorage.setItem(UPDATE_AUTO_CHECK_KEY, String(Date.now()));
+        } catch {
+          // storage blocked: the check still succeeded in memory
+        }
+      })
+      .catch((e: unknown) => toast.error(t("Failed to check for updates: {error}", { error: (e as Error).message })))
+      .finally(() => setChecking(false));
+  }, []);
+
   React.useEffect(() => {
     load();
   }, [load]);
+
+  React.useEffect(() => {
+    if (!loaded) return;
+    runCheck(false);
+  }, [loaded, runCheck]);
 
   // While a job runs, poll the status endpoint. Once the binary has been swapped
   // and the service restarts, wait for /api/health to answer with the new
@@ -99,6 +136,7 @@ export default function SystemUpdatePage() {
         setStatus(s);
         setToken("");
         toast.success(t("Update configuration saved"));
+        runCheck(true);
       })
       .catch((e: unknown) =>
         toast.error(t("Failed to save update configuration: {error}", { error: (e as Error).message })),
@@ -106,14 +144,7 @@ export default function SystemUpdatePage() {
       .finally(() => setBusy(false));
   };
 
-  const check = () => {
-    setBusy(true);
-    api
-      .updateCheck()
-      .then(setStatus)
-      .catch((e: unknown) => toast.error(t("Failed to check for updates: {error}", { error: (e as Error).message })))
-      .finally(() => setBusy(false));
-  };
+  const check = () => runCheck(true);
 
   const install = (force: boolean) => {
     if (force && !window.confirm(t("Confirm forcing a reinstall?"))) return;
@@ -224,8 +255,14 @@ export default function SystemUpdatePage() {
             <DownloadIcon className="size-4" /> {t("Version")}
           </CardTitle>
           <div className="flex flex-wrap gap-2">
-            <Button variant="outline" size="sm" onClick={check} disabled={!loaded || busy || running}>
-              <RefreshCwIcon /> {t("Check for updates")}
+            <Button variant="outline" size="sm" onClick={check} disabled={!loaded || busy || checking || running}>
+              {checking ? (
+                t("Loading…")
+              ) : (
+                <>
+                  <RefreshCwIcon /> {t("Check for updates")}
+                </>
+              )}
             </Button>
             <Button
               size="sm"

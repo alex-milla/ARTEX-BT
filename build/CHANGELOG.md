@@ -2,6 +2,15 @@
 
 All notable changes to this project are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.0.4-BT] - 2026-11-28
+
+### Fixed
+
+- **System Update detects versions automatically**: the page now queries GitHub
+  once on open (throttled for 10 minutes in the browser); **Check for updates**
+  and a configuration save still force a fresh check. The installed version and
+  available update are shown without pressing anything.
+
 ## [0.0.3-BT] - 2026-11-28
 
 ### Changed
