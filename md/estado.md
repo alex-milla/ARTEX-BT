@@ -272,10 +272,16 @@ exportación incluye `/function/browser`, `/function/reports`,
 `/system/chat-bridge` y `/system/update`. Detalle en
 `md/checkpoint-2026-11-28-integracion-artex-bt-fase2.md`.
 
+## Release `v0.0.1-BT` publicada
+
+Subida a `alex-milla/ARTEX-BT` en la rama `release/v0.0.1-BT` (commit
+`05d7663`, sin tocar `main`), tag anotado `v0.0.1-BT` y Release pública con
+los ZIPs linux/windows y `SHA256SUMS`. Detalle y hashes en
+`md/checkpoint-2026-11-28-release-v0.0.1-BT.md`.
+
 ## Pendiente
 
-- Nada de la integración con `alex-milla/ARTEX-BT`.
-- El **update del LXC sigue en stand-by**: no se compiló ni copió ningún
-  binario a `/opt/artex-en` ni se ejecutó `update-lxc.sh`. Posibles mejoras
-  futuras no solicitadas: interruptor global para las tools de informes,
-  firma/PDF y exportación por empresa.
+- El **update del LXC sigue en stand-by**: no se ha ejecutado `update-lxc.sh`
+  ni copiado nada a `/opt/artex-en`. Posibles mejoras futuras no solicitadas:
+  interruptor global para las tools de informes, firma/PDF y exportación por
+  empresa.
