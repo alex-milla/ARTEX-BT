@@ -1,10 +1,9 @@
 # ARTEX-BT
 
 ARTEX is an autonomous penetration-testing platform with a Go backend and a
-Next.js web console. This repository keeps all application source under
-[`build/`](build/); the repository root contains this README, the project
-documentation in [`md/`](md/) and local operator files in `env/` (ignored by
-Git).
+Next.js web console. All application source lives under [`build/`](build/);
+local operator notes and environment files stay outside the repository and are
+ignored by Git.
 
 ## Layout
 
@@ -20,7 +19,6 @@ Git).
 │   ├── build.sh       cross-platform release builder
 │   ├── bootstrap-update.sh  one-time manual update from a GitHub fork
 │   └── VERSION        installed release version
-├── md/                architecture notes, state and release checkpoints
 └── env/               local operator environment (ignored, never committed)
 ```
 

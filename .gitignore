@@ -2,6 +2,9 @@
 .tools/
 env/
 
+# Local notes and checkpoints (never commit)
+md/
+
 # Build artifacts
 build/web/node_modules/
 build/dist/
