@@ -279,9 +279,16 @@ Subida a `alex-milla/ARTEX-BT` en la rama `release/v0.0.1-BT` (commit
 los ZIPs linux/windows y `SHA256SUMS`. Detalle y hashes en
 `md/checkpoint-2026-11-28-release-v0.0.1-BT.md`.
 
+## Release `v0.0.2-BT` publicada
+
+Estructura definitiva: `README.md` en la raíz, código en `build/`. Eliminadas
+todas las referencias a LXC y el idioma turco. Rama `release/v0.0.2-BT`, tag
+`v0.0.2-BT`, Release pública con ZIPs linux/windows y `SHA256SUMS`. Detalle en
+`md/checkpoint-2026-11-28-release-v0.0.2-BT.md`.
+
 ## Pendiente
 
-- El **update del LXC sigue en stand-by**: no se ha ejecutado `update-lxc.sh`
-  ni copiado nada a `/opt/artex-en`. Posibles mejoras futuras no solicitadas:
-  interruptor global para las tools de informes, firma/PDF y exportación por
-  empresa.
+- El **update del servidor sigue en stand-by**: no se ha ejecutado
+  `bootstrap-update.sh` ni copiado nada a `/opt/artex-en`. Posibles mejoras
+  futuras no solicitadas: interruptor global para las tools de informes,
+  firma/PDF y exportación por empresa.
