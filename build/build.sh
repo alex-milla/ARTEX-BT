@@ -123,15 +123,15 @@ if [ "${ARTEX_SKIP_FRONTEND:-0}" = "1" ]; then
   [ -d server/webui/dist ] || die "ARTEX_SKIP_FRONTEND=1 but server/webui/dist does not exist"
 else
   command -v npm >/dev/null 2>&1 || die "npm not detected (building the frontend static assets requires Node.js/npm)"
-  command -v rsync >/dev/null 2>&1 || die "rsync not detected"
   info "Building frontend static assets"
   if [ "${ARTEX_SKIP_NPM_CI:-0}" != "1" ]; then
     (cd web && npm ci --ignore-scripts)
   fi
   (cd web && npm run build:static)
   info "Syncing frontend assets to server/webui/dist"
-  mkdir -p server/webui/dist
-  rsync -a --delete web/out/ server/webui/dist/
+  rm -rf server/webui/dist
+  mkdir -p server/webui
+  cp -r web/out server/webui/dist
 fi
 
 compress_binary() {

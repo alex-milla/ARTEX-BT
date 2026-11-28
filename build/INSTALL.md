@@ -23,8 +23,8 @@ add it later in the UI.
 ## Option 1: one-click script, recommended
 
 ```bash
-git clone https://github.com/BaaRai/ARTEX.git
-cd ARTEX
+git clone https://github.com/alex-milla/ARTEX-BT.git
+cd ARTEX-BT/build
 ./install.sh
 ```
 
@@ -41,8 +41,8 @@ docker compose logs artex | grep "Setup token"
 ## Option 2: Docker Compose manual
 
 ```bash
-git clone https://github.com/BaaRai/ARTEX.git
-cd ARTEX
+git clone https://github.com/alex-milla/ARTEX-BT.git
+cd ARTEX-BT/build
 cp .env.example .env            # set POSTGRES_PASSWORD, optionally an LLM key
 docker compose up -d --build
 docker compose logs artex | grep "Setup token"

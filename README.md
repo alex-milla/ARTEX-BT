@@ -33,12 +33,30 @@ ignored by Git.
 - Upstream ARTEX features: shared browser, Telegram chat bridge, pentest
   knowledge pack, exploitation ledgers, leases, traffic capture and more.
 
-## Quick start
+## Fresh install
 
-From `build/`:
+Requires Docker Engine with Compose v2 and buildx (recommended), or Go 1.26 and
+Node 22 for a local build.
 
 ```bash
-./install.sh        # Docker or local build
+git clone https://github.com/alex-milla/ARTEX-BT.git
+cd ARTEX-BT
+./install.sh            # choose 1) all-Docker
+```
+
+Open `http://localhost:8787`, paste the one-time setup token printed in the
+logs (`docker compose logs artex | grep "Setup token"`) and choose a password.
+For a local binary without Docker, choose option 2; it generates `config.json`
+and builds the single binary with the embedded console.
+
+The repository contains source only. `config.json`, `keys/`, `data/`, the
+PostgreSQL database and previous reports are local state generated on first run
+and are never committed.
+
+## Quick start (from `build/`)
+
+```bash
+./install.sh        # Docker or local build (the fresh-install entry point)
 ./build.sh          # build the binary with the embedded web console
 go test ./...       # backend tests
 npm --prefix web ci && npm --prefix web run build:static
@@ -69,5 +87,5 @@ fall back to English. See [`build/web/src/i18n/README.md`](build/web/src/i18n/RE
 ## Releases
 
 Tagged releases (`v*`) publish cross-platform archives and `SHA256SUMS`. Current
-release: `v0.0.2-BT`. Tokens and private keys are never included in the source
+release: `v0.0.3-BT`. Tokens and private keys are never included in the source
 tree or release archives.

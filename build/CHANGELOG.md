@@ -2,6 +2,16 @@
 
 All notable changes to this project are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.0.3-BT] - 2026-11-28
+
+### Changed
+
+- **Fresh install support**: `./install.sh` works from the repository root and
+  the README documents a clean Docker or local-binary install.
+- `build.sh` no longer requires `rsync`; it uses `cp -r` like `install.sh`, so a
+  new machine only needs Go and Node.
+- `INSTALL.md` points to `alex-milla/ARTEX-BT` and the `build/` directory.
+
 ## [0.0.2-BT] - 2026-11-28
 
 ### Changed
