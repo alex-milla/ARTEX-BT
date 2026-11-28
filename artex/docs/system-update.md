@@ -1,0 +1,74 @@
+# GitHub self-update
+
+ARTEX can update itself from your own GitHub repository. The engine is written
+in Go (`server/updater.go`, `server/updater_manifest.go`) and the GUI lives at
+**System → System Update**. No PHP or external runtime is involved.
+
+## First update (manual, on the LXC)
+
+From the install directory (for example `/opt/artex-en`):
+
+```bash
+export ARTEX_UPDATE_REPO=owner/repo          # your GitHub fork
+export ARTEX_UPDATE_BRANCH=main              # or your working branch
+export ARTEX_UPDATE_MODE=release             # release | branch
+./update-lxc.sh
+```
+
+The script:
+
+1. backs up the current `artex` binary, `VERSION` and `skills/`;
+2. downloads the latest GitHub release asset matching
+   `<os>/<arch>` (or the branch source when `MODE=branch`);
+3. verifies `SHA256SUMS` when the release ships it and refuses unsafe ZIP
+   paths;
+4. smoke-tests the new binary (`artex -h`) and swaps it atomically;
+5. records the repository as `origin` so the GUI autodetects it;
+6. when `artex.service` exists and the directory is writable, installs a
+   systemd drop-in setting `ARTEX_UPDATE_RESTART_CMD=systemctl restart artex`
+   and restarts the service.
+
+`config.json`, `keys/`, `data/` and user-created skills are never touched. If
+systemd is unavailable, restart ARTEX yourself after the script prints its
+warning.
+
+## Subsequent updates (one click)
+
+Open **System → System Update** in the GUI:
+
+- configure `owner/repo`, branch and mode once (the token is optional and is
+  stored encrypted; it is never shown again);
+- **Check for updates** compares the installed version with the latest tag or
+  branch head;
+- **Install Update** downloads, verifies, syncs managed files by SHA-256
+  manifest, smoke-tests, swaps the binary and triggers the configured restart;
+  the page polls `/api/health` and reloads itself when the new process answers;
+- **Force Reinstall** repeats the last known version;
+- the **Backups** table restores any of the last 15 `backup_YYYYMMDD_HHMMSS`
+  snapshots with one click (a fresh backup is taken before every restore).
+
+## Configuration precedence
+
+`ARTEX_UPDATE_REPO` / `ARTEX_UPDATE_BRANCH` environment variables win over the
+values saved in PostgreSQL, which win over the `origin` URL in `.git/config`.
+The restart command is always read from `ARTEX_UPDATE_RESTART_CMD`; without it
+the GUI marks the update as "Restart required" instead of restarting for you.
+
+## Files created at runtime
+
+| Path | Purpose |
+| --- | --- |
+| `<installDir>/.update_manifest.json` | SHA-256 of managed files (`VERSION`, `skills/**`). |
+| `<installDir>/.update/tmp/` | staging area for downloads and extraction. |
+| `<installDir>/.update/backups/backup_YYYYMMDD_HHMMSS/` | binary + managed files + manifest, kept 15. |
+| `settings.update_repo`, `update_branch`, `update_mode`, `update_github_token` | GUI configuration; the token is AES-256-GCM encrypted at rest. |
+
+## API reference
+
+All routes require the normal JWT and are registered in `server/server.go`:
+
+- `GET /api/system/update/status`
+- `PUT /api/system/update/config`
+- `POST /api/system/update/check`
+- `POST /api/system/update/install` (`{"force": true}` for reinstall)
+- `POST /api/system/update/restore` (`{"name": "backup_YYYYMMDD_HHMMSS"}`)
