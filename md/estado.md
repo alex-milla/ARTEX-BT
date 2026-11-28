@@ -282,9 +282,13 @@ los ZIPs linux/windows y `SHA256SUMS`. Detalle y hashes en
 ## Release `v0.0.2-BT` publicada
 
 Estructura definitiva: `README.md` en la raíz, código en `build/`. Eliminadas
-todas las referencias a LXC y el idioma turco. Rama `release/v0.0.2-BT`, tag
-`v0.0.2-BT`, Release pública con ZIPs linux/windows y `SHA256SUMS`. Detalle en
+todas las referencias a LXC y el idioma turco. Tag `v0.0.2-BT`, Release pública
+con ZIPs linux/windows y `SHA256SUMS`. Detalle en
 `md/checkpoint-2026-11-28-release-v0.0.2-BT.md`.
+
+El código está ahora en `main` (`6c0169d`); se eliminaron las ramas
+`release/v0.0.1-BT` y `release/v0.0.2-BT`, la release antigua `v0.0.1-BT` y su
+tag. En GitHub solo quedan la rama `main`, el tag `v0.0.2-BT` y una release.
 
 ## Pendiente
 
