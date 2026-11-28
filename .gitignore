@@ -1,5 +1,9 @@
-# Local, portable toolchain downloaded for offline validation (not part of the project).
+# Local toolchain and operator secrets (never commit)
 .tools/
-
-# Local operator environment file (may contain credentials). Never commit.
 env/
+
+# Build artifacts
+build/web/node_modules/
+build/dist/
+build/server/webui/dist/
+*.log
