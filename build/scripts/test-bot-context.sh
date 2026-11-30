@@ -29,5 +29,32 @@ for path in docs scripts/benchmark; do
   esac
 done
 
-[ "$status" = 0 ] && echo "ok: the bot summary exposes every top-level directory"
+# The bot redacts secrets before sending any reporter-supplied text to the model.
+eval "$(sed -n '/^redact()/,/^}$/p' .github/scripts/bot.sh)"
+[ "$(type -t redact)" = "function" ] || { echo "redact not found in bot.sh"; exit 1; }
+
+check_redacted() { # $1 = input, $2 = expected fragment
+  local out
+  out=$(printf '%s\n' "$1" | redact)
+  case "$out" in
+    *"$2"*) ;;
+    *) echo "redaction failed for $1 (expected: $2, got: $out)"; status=1 ;;
+  esac
+  case "$out" in
+    *github_pat_*|*ghp_*|*sk-abcdef*|*AKIAABCDEFGHIJKLMNOP*) echo "secret leaked after redaction: $out"; status=1 ;;
+  esac
+}
+
+check_redacted 'token github_pat_EXAMPLEEXAMPLEEXAMPLEEXAMPLE here' '[REDACTED]'
+check_redacted 'token ghp_abcdefghijklmnopqrstuvwxyz1234567890 here' '[REDACTED]'
+check_redacted 'key sk-abcdefghijklmnopqrstuvwxyz here' '[REDACTED]'
+check_redacted 'key AKIAABCDEFGHIJKLMNOP here' '[REDACTED]'
+check_redacted 'fetch https://user:password@example.com/x now' 'https://[REDACTED]@example.com/x'
+check_redacted 'Authorization: Bearer abcdef123456' 'Bearer [REDACTED]'
+check_redacted '-----BEGIN RSA PRIVATE KEY-----
+abcdef
+-----END RSA PRIVATE KEY-----' '[REDACTED PRIVATE KEY]'
+check_redacted 'hello world, this is fine' 'hello world, this is fine'
+
+[ "$status" = 0 ] && echo "ok: the bot summary exposes every top-level directory and redacts secrets"
 exit "$status"

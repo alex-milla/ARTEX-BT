@@ -12,6 +12,8 @@ From the install directory (for example `/opt/artex-en`):
 export ARTEX_UPDATE_REPO=owner/repo          # your GitHub fork
 export ARTEX_UPDATE_BRANCH=main              # or your working branch
 export ARTEX_UPDATE_MODE=release             # release | branch
+# branch mode only:
+export ARTEX_UPDATE_BRANCH_SHA256=<sha256-of-the-zip>   # or ARTEX_UPDATE_ALLOW_UNVERIFIED=1
 ./bootstrap-update.sh
 ```
 
@@ -20,8 +22,10 @@ The script:
 1. backs up the current `artex` binary, `VERSION` and `skills/`;
 2. downloads the latest GitHub release asset matching
    `<os>/<arch>` (or the branch source when `MODE=branch`);
-3. verifies `SHA256SUMS` when the release ships it and refuses unsafe ZIP
-   paths;
+3. verifies `SHA256SUMS` and fails closed when the release ships checksums but
+   no entry matches the asset; in `branch` mode it requires
+   `ARTEX_UPDATE_BRANCH_SHA256` or the explicit `ARTEX_UPDATE_ALLOW_UNVERIFIED=1`
+   opt-in, and refuses unsafe ZIP paths;
 4. smoke-tests the new binary (`artex -h`) and swaps it atomically;
 5. records the repository as `origin` so the GUI autodetects it;
 6. when `artex.service` exists and the directory is writable, installs a
@@ -53,6 +57,12 @@ Open **System → System Update** in the GUI:
 values saved in PostgreSQL, which win over the `origin` URL in `.git/config`.
 The restart command is always read from `ARTEX_UPDATE_RESTART_CMD`; without it
 the GUI marks the update as "Restart required" instead of restarting for you.
+The value is split into whitespace-delimited arguments and executed **without a
+shell**: `;`, `|`, `&`, `$`, backticks, redirects, quotes and other shell syntax
+are rejected with an error (for example `systemctl restart artex; curl
+http://evil.example` is refused). Keep it to a simple command such as
+`systemctl restart artex`; wrap anything more complex in your own service unit.
+It is launched detached after one second with a 30-second timeout.
 
 ## Files created at runtime
 

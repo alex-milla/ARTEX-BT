@@ -4,6 +4,11 @@
 # Usage (from the install directory):
 #   ARTEX_UPDATE_REPO=owner/repo ARTEX_UPDATE_BRANCH=main ./bootstrap-update.sh
 #
+# The release mode verifies SHA256SUMS from the GitHub Release. Branch mode has
+# no published checksums, so it requires either ARTEX_UPDATE_BRANCH_SHA256
+# (the expected sha256 of the downloaded ZIP) or the explicit opt-in
+# ARTEX_UPDATE_ALLOW_UNVERIFIED=1.
+#
 # It fetches the latest GitHub release (or the branch source when MODE=branch),
 # verifies SHA256SUMS when present, smoke-tests the new binary, swaps it
 # atomically and restarts artex.service when systemd manages it. config.json,
@@ -21,9 +26,15 @@ die()  { printf '\033[31m[x]\033[0m %s\n' "$*" >&2; exit 1; }
 REPO="${ARTEX_UPDATE_REPO:-${1:-alex-milla/ARTEX-BT}}"
 BRANCH="${ARTEX_UPDATE_BRANCH:-main}"
 MODE="${ARTEX_UPDATE_MODE:-release}"
+BRANCH_SHA256="${ARTEX_UPDATE_BRANCH_SHA256:-}"
+ALLOW_UNVERIFIED="${ARTEX_UPDATE_ALLOW_UNVERIFIED:-0}"
 [ -n "$REPO" ] || die "set ARTEX_UPDATE_REPO=owner/repo (or pass it as the first argument)"
 [[ "$REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || die "repo must be owner/repo"
 case "$MODE" in release|branch) ;; *) die "ARTEX_UPDATE_MODE must be release or branch" ;; esac
+case "$ALLOW_UNVERIFIED" in 0|1) ;; *) die "ARTEX_UPDATE_ALLOW_UNVERIFIED must be 0 or 1" ;; esac
+if [ -n "$BRANCH_SHA256" ] && [[ ! "$BRANCH_SHA256" =~ ^[0-9a-fA-F]{64}$ ]]; then
+  die "ARTEX_UPDATE_BRANCH_SHA256 must be a 64-character hex sha256"
+fi
 
 command -v curl >/dev/null 2>&1 || die "curl is required"
 command -v unzip >/dev/null 2>&1 || die "unzip is required"
@@ -72,11 +83,12 @@ if [ "$MODE" = release ]; then
       curl -fsSL -o "$CHECKSUMS" "$SUMS_URL"
       ASSET_NAME="${ASSET_URL##*/}"
       EXPECTED="$(awk -v n="$ASSET_NAME" '$2 == n || $2 == "*"n { print $1 }' "$CHECKSUMS" | head -n1)"
-      if [ -n "$EXPECTED" ]; then
-        ACTUAL="$(sha256sum "$ARCHIVE" | awk '{print $1}')"
-        [ "$ACTUAL" = "$EXPECTED" ] || die "SHA256 mismatch for $ASSET_NAME"
-        ok "checksum verified"
-      fi
+      [ -n "$EXPECTED" ] || die "SHA256SUMS has no entry for $ASSET_NAME"
+      ACTUAL="$(sha256sum "$ARCHIVE" | awk '{print $1}')"
+      [ "$ACTUAL" = "$EXPECTED" ] || die "SHA256 mismatch for $ASSET_NAME"
+      ok "checksum verified"
+    else
+      warn "the release has no SHA256SUMS asset; the archive is not checksum-verified"
     fi
   else
     warn "no GitHub Release found; falling back to the branch source"
@@ -84,10 +96,23 @@ if [ "$MODE" = release ]; then
   fi
 fi
 
+verify_branch_archive() { # $1 = downloaded zip
+  if [ -n "$BRANCH_SHA256" ]; then
+    ACTUAL="$(sha256sum "$1" | awk '{print $1}')"
+    [ "$ACTUAL" = "$BRANCH_SHA256" ] || die "SHA256 mismatch for the branch archive (expected $BRANCH_SHA256, got $ACTUAL)"
+    ok "branch archive checksum verified"
+  elif [ "$ALLOW_UNVERIFIED" = "1" ]; then
+    warn "branch archive is NOT checksum-verified (explicitly allowed)"
+  else
+    die "branch mode requires ARTEX_UPDATE_BRANCH_SHA256=<sha256> or ARTEX_UPDATE_ALLOW_UNVERIFIED=1"
+  fi
+}
+
 if [ "$MODE" = branch ]; then
   [ -n "$TAG" ] || TAG="$BRANCH"
   info "downloading source of $REPO@$BRANCH"
   curl -fsSL -o "$ARCHIVE" "https://github.com/$REPO/archive/refs/heads/$BRANCH.zip"
+  verify_branch_archive "$ARCHIVE"
 fi
 
 # --- extract (refuse zip-slip) ----------------------------------------------

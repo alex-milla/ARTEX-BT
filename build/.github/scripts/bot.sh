@@ -12,10 +12,24 @@
 set -uo pipefail
 
 MAX_CHARS=8000
+DEEPSEEK_BASE_URL="${DEEPSEEK_BASE_URL:-https://api.deepseek.com/chat/completions}"
 FOOTER='---
 🤖 automated reply from the repo bot. A human maintainer reads everything. Ping me in any comment with `@artex-bot`.'
 
 log() { echo "[bot] $*"; }
+
+# Anything derived from an issue, a comment or a PR diff is untrusted input: it
+# may contain tokens pasted by a reporter. Redact before it leaves GitHub.
+redact() {
+  sed -E \
+    -e 's/github_pat_[A-Za-z0-9_]+/[REDACTED]/g' \
+    -e 's/gh[pousr]_[A-Za-z0-9]{20,}/[REDACTED]/g' \
+    -e 's/sk-[A-Za-z0-9_-]{16,}/[REDACTED]/g' \
+    -e 's/AKIA[0-9A-Z]{16}/[REDACTED]/g' \
+    -e 's|([a-z][a-z0-9+.-]*://)[^@[:space:]/]+:[^@[:space:]/]+@|\1[REDACTED]@|g' \
+    -e 's/Bearer [A-Za-z0-9._~-]+/Bearer [REDACTED]/g' \
+    -e '/-----BEGIN [A-Z ]*PRIVATE KEY-----/,/-----END [A-Z ]*PRIVATE KEY-----/s/.*/[REDACTED PRIVATE KEY]/'
+}
 
 [ -z "${DEEPSEEK_API_KEY:-}" ] && { log "DEEPSEEK_API_KEY secret is not set; skipping."; exit 0; }
 
@@ -24,7 +38,8 @@ event_name="$GITHUB_EVENT_NAME"
 repo="$GITHUB_REPOSITORY"
 
 ask_model() { # $1 = system prompt, $2 = user payload, $3 = "json" for JSON mode; prints the answer
-  local body="${2:0:$MAX_CHARS}" extra
+  local body extra
+  body=$(printf '%s' "${2:0:$MAX_CHARS}" | redact)
   local req resp
   extra='{}'
   [ "${3:-}" = "json" ] && extra='{ "response_format": { "type": "json_object" } }'
@@ -32,7 +47,7 @@ ask_model() { # $1 = system prompt, $2 = user payload, $3 = "json" for JSON mode
     '{model: "deepseek-flash",
       messages: [{role: "system", content: $sys}, {role: "user", content: $body}],
       max_tokens: 900, temperature: 0} * $extra')
-  resp=$(curl -sS --max-time 120 https://api.deepseek.com/chat/completions \
+  resp=$(curl -sS --max-time 120 "$DEEPSEEK_BASE_URL" \
     -H "Authorization: Bearer $DEEPSEEK_API_KEY" \
     -H 'Content-Type: application/json' \
     -d "$req")
@@ -177,7 +192,14 @@ $(repo_context)")
     title=$(jq -r '.pull_request.title' <<<"$ev")
     body=$(jq -r '.pull_request.body // ""' <<<"$ev")
     eyes "$number"
-    diff=$(gh pr diff "$number" 2>/dev/null | head -c 4000)
+    # A PR diff is the most sensitive payload we send: it is opt-in at the repo
+    # level. Without it the bot still gives a first look from title + description.
+    diff_section='Diff omitted: AI_PR_DIFF_ENABLED is not true.'
+    if [ "${AI_PR_DIFF_ENABLED:-false}" = "true" ]; then
+      diff=$(gh pr diff "$number" 2>/dev/null | head -c 4000)
+      diff_section="Diff (truncated):
+$diff"
+    fi
     answer=$(ask_model \
       'You are the first-look bot of an open-source Go + Next.js repository (an autonomous penetration testing agent system; AGPL-3.0). Summarize what this pull request changes in two or three sentences, then a short checklist: does it include or update tests, does it touch documentation where needed, does anything look inconsistent with the described goal. You are commenting for information only; you do not approve or request changes. Maximum 180 words, plain markdown.' \
       "Pull request title: $title
@@ -185,8 +207,7 @@ $(repo_context)")
 Pull request description:
 $body
 
-Diff (truncated):
-$diff")
+$diff_section")
     [ -z "$answer" ] && { log "model returned nothing"; exit 0; }
     post_comment "$number" "$answer"
     ;;

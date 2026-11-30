@@ -2,6 +2,33 @@
 
 All notable changes to this project are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.0.5-BT] - 2026-11-30
+
+### Security
+
+- **Update restart no longer uses a shell**: `ARTEX_UPDATE_RESTART_CMD` is
+  parsed into whitespace-delimited arguments and executed with `exec.Command`,
+  rejecting shell metacharacters (`;`, `|`, `&`, `$`, backticks, redirects,
+  quotes, newlines). The documented value `systemctl restart artex` keeps
+  working; the command runs detached with a 30-second timeout.
+- **`bootstrap-update.sh` fails closed in branch mode**: a branch download has
+  no published checksums, so it now requires `ARTEX_UPDATE_BRANCH_SHA256` or
+  the explicit `ARTEX_UPDATE_ALLOW_UNVERIFIED=1` opt-in. Release mode rejects a
+  `SHA256SUMS` file that has no entry for the downloaded asset.
+- **CI bot redacts secrets before calling the model**: GitHub tokens,
+  OpenAI-style keys, AWS access key IDs, URL credentials, `Bearer` values and
+  private-key blocks are masked in every reporter-supplied payload. The
+  endpoint is configurable with `DEEPSEEK_BASE_URL`, and PR diffs are only sent
+  when the repository variable `AI_PR_DIFF_ENABLED` is exactly `true`.
+- **Third-party hostname redacted**: the `sidequestion` validation fixture now
+  uses the reserved `redhaze.example` domain instead of a real public site;
+  assertions, statuses and markers are unchanged.
+
+### Added
+
+- `scripts/test-bootstrap-update.sh` covers the branch checksum gate; the bot
+  redaction test is now part of `scripts/test-bot-context.sh`. Both run in CI.
+
 ## [0.0.4-BT] - 2026-11-28
 
 ### Fixed

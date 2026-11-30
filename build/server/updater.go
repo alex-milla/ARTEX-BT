@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 	"os"
@@ -29,6 +30,13 @@ const (
 
 var updateRepoRE = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
 var updateBranchRE = regexp.MustCompile(`^[A-Za-z0-9_./-]{1,120}$`)
+
+// The restart command is split into argv and executed without a shell, so shell
+// metacharacters can never be interpreted. Tokens are deliberately conservative:
+// a plain command such as "systemctl restart artex" is enough for the documented
+// use case, and anything requiring quoting or pipelines must be wrapped by the
+// operator in their own service unit.
+var restartTokenRE = regexp.MustCompile(`^[A-Za-z0-9_./:@-]+$`)
 
 // Test seams. Production values talk to GitHub and to the local toolchain.
 var (
@@ -425,15 +433,54 @@ func defaultUpdateSmokeTest(path string) error {
 	return nil
 }
 
+// parseRestartCommand validates ARTEX_UPDATE_RESTART_CMD before it is executed.
+// An empty value disables the restart hook. The command is tokenized on
+// whitespace only: no shell, no quoting, no pipes, no substitution.
+func parseRestartCommand(raw string) ([]string, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil, nil
+	}
+	if strings.ContainsAny(raw, "\n\r") {
+		return nil, errors.New("ARTEX_UPDATE_RESTART_CMD must be a single line")
+	}
+	argv := strings.Fields(raw)
+	if len(argv) == 0 {
+		return nil, nil
+	}
+	if len(argv) > 16 {
+		return nil, errors.New("ARTEX_UPDATE_RESTART_CMD has too many arguments (max 16)")
+	}
+	for _, token := range argv {
+		if len(token) > 256 || !restartTokenRE.MatchString(token) {
+			return nil, fmt.Errorf("invalid token in ARTEX_UPDATE_RESTART_CMD: %q", token)
+		}
+	}
+	return argv, nil
+}
+
 // defaultUpdateRestart is opt-in: the bootstrap update script sets
-// ARTEX_UPDATE_RESTART_CMD (for example "systemctl restart artex"). It runs
-// detached after one second so the HTTP handler can answer first.
+// ARTEX_UPDATE_RESTART_CMD (for example "systemctl restart artex"). The command
+// is parsed into argv and started in a goroutine after one second, so the HTTP
+// handler can answer first and no shell is involved.
 func defaultUpdateRestart() error {
-	cmd := strings.TrimSpace(os.Getenv("ARTEX_UPDATE_RESTART_CMD"))
-	if cmd == "" {
+	argv, err := parseRestartCommand(os.Getenv("ARTEX_UPDATE_RESTART_CMD"))
+	if err != nil {
+		return err
+	}
+	if len(argv) == 0 {
 		return nil
 	}
-	return exec.Command("sh", "-c", "(sleep 1; "+cmd+") >/dev/null 2>&1 &").Start()
+	go func() {
+		time.Sleep(time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+		if err := cmd.Run(); err != nil {
+			log.Printf("[update] restart command failed: %v", err)
+		}
+	}()
+	return nil
 }
 
 func defaultUpdateSourceBuild(srcRoot, out string, _ UpdateConfig) error {

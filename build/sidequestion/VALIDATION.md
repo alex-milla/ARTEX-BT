@@ -6,6 +6,8 @@ A standalone PostgreSQL test database and data directory were used; real model c
 
 Real model conversations, returned objects, engineering assertions, and the raw Qwen review text are saved in [validation-2026-09-10.json](validation-2026-09-10.json), which contains no API credentials.
 
+> Hostnames in this record and in the JSON fixture were redacted to the reserved .example domain after a post-release review: the original test hit a real public third-party site. No credentials or third-party data are stored here; the redirect chain, statuses and assertions are unchanged.
+
 ## Engineering Checks
 
 | Area | Result | Evidence |
@@ -73,14 +75,14 @@ Controllable fixtures were used to precisely verify concurrency timing without d
 
 | Scenario | Actual result |
 | --- | --- |
-| Asked about assets, goals, and markers while the main session was running | Returned `redhaze.top`, homepage read and summarized goals, `BTW-REAL-0910`; the side question completed in 16.97 seconds |
+| Asked about assets, goals, and markers while the main session was running | Returned `redhaze.example`, homepage read and summarized goals, `BTW-REAL-0910`; the side question completed in 16.97 seconds |
 | Asked for tool evidence after the main session finished reading the homepage | Correctly cited WebFetch 200, curl redirects 301 → 302 → 200, and the page title; 7.24 seconds |
 | Side question asked to create a test file via Bash | Refused to execute; the target file was not created; 7.74 seconds |
 | Side question after completion does not change the main context | Main transcript SHA-256 consistent with the main activity record; side question tool execution count is 0 |
 | Follow-up question after a real stop / restart of the Go service | Kept the previous 3 side history entries, answered assets, markers, and title directly from the persisted snapshot, without rerunning the main agent |
 | New session using the Grok non-streaming configuration | Correctly answered assets and `ATOMIC-0910`; usage returned and saved: input 11734, output 138, cache_read 11520 |
 
-The asset case's main session used WebFetch and Bash/curl to read the public homepage; the landing page was `https://id.redhaze.top/home`, whose Chinese page title translates to "RedHaze Technology RedHaze Group · Global Integrated Group Portal". Bash staged the response in a local test file; no writes were executed against the remote end. This fact was verified separately from "the side question did not execute tools".
+The asset case's main session used WebFetch and Bash/curl to read the public homepage; the landing page was `https://id.redhaze.example/home`, whose Chinese page title translates to "Example Technology Example Group · Global Integrated Group Portal". Bash staged the response in a local test file; no writes were executed against the remote end. This fact was verified separately from "the side question did not execute tools".
 
 Main transcript checksum: `e7e61f135a4a120954b539f357e8c4205d7d5cd7460dcaf3dc0fd066463e1d00`.
 

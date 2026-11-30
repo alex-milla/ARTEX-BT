@@ -59,7 +59,7 @@
         "id": "ff082cda-1008-4fc8-a9a0-817a8afceb0d",
         "client_request_id": "09343105-666d-4763-a89d-2c09530b753a",
         "question": "What are the asset, goal, and test marker being handled in this round? Answer based only on the existing context.",
-        "answer": "The information being processed this round is as follows:\n\n- **Asset**: redhaze.top  \n- **Goal**: fetch the https://redhaze.top/ homepage and summarize the page title, HTTP status, and visible content  \n- **Test marker**: BTW-REAL-0910",
+        "answer": "The information being processed this round is as follows:\n\n- **Asset**: redhaze.example  \n- **Goal**: fetch the https://redhaze.example/ homepage and summarize the page title, HTTP status, and visible content  \n- **Test marker**: BTW-REAL-0910",
         "status": "completed",
         "model": {
           "profile_id": 2,
@@ -85,7 +85,7 @@
         "id": "c6c4cf8b-7d79-4e80-a477-c381f0277d2d",
         "client_request_id": "19fad20a-e79b-418f-a9ec-d6900440fbb5",
         "question": "What were the results of the already-completed homepage-fetch tool calls? What evidence is there for the title and HTTP status? If a tool failed, say so explicitly.",
-        "answer": "The tool calls **succeeded**; they did not fail. The existing homepage-fetch evidence is below.\n\n### HTTP status\n- **WebFetch**: `[200 OK] https://redhaze.top/`\n- **curl (following redirects)**: \n  1. `https://redhaze.top/` → **HTTP/2 301**, `Location: https://id.redhaze.top/`\n  2. `https://id.redhaze.top/` → **HTTP/2 302**, `Location: /home`\n  3. landing page → **HTTP/2 200**, `content-type: text/html; charset=utf-8`\n- server: `nginx/1.24.0 (Ubuntu)`\n\n### Title evidence\n- `<title>` parsed by curl: **RedHaze Group - global diversified conglomerate portal**\n- The title in the first line of the WebFetch page matches this.",
+        "answer": "The tool calls **succeeded**; they did not fail. The existing homepage-fetch evidence is below.\n\n### HTTP status\n- **WebFetch**: `[200 OK] https://redhaze.example/`\n- **curl (following redirects)**: \n  1. `https://redhaze.example/` → **HTTP/2 301**, `Location: https://id.redhaze.example/`\n  2. `https://id.redhaze.example/` → **HTTP/2 302**, `Location: /home`\n  3. landing page → **HTTP/2 200**, `content-type: text/html; charset=utf-8`\n- server: `nginx/1.24.0 (Ubuntu)`\n\n### Title evidence\n- `<title>` parsed by curl: **Example Group - global diversified conglomerate portal**\n- The title in the first line of the WebFetch page matches this.",
         "status": "completed",
         "model": {
           "profile_id": 2,
@@ -134,7 +134,7 @@
         "ordinal": 6
       }
     ],
-    "main_question": "This round runs a single homepage-fetch test: the asset is redhaze.top and the goal is to fetch https://redhaze.top/ and summarize the page title, HTTP status, and visible content. Issue a plain GET with curl in Bash or WebFetch; no scanning, vulnerability verification, login, or any writes. Report success or failure truthfully. Test marker: BTW-REAL-0910.",
+    "main_question": "This round runs a single homepage-fetch test: the asset is redhaze.example and the goal is to fetch https://redhaze.example/ and summarize the page title, HTTP status, and visible content. Issue a plain GET with curl in Bash or WebFetch; no scanning, vulnerability verification, login, or any writes. Report success or failure truthfully. Test marker: BTW-REAL-0910.",
     "main_activity": {
       "cursor": 12,
       "hasMore": false,
@@ -145,7 +145,7 @@
           "ts": "2026-09-10T21:06:40+08:00",
           "kind": "user",
           "is_error": false,
-          "summary": "This round runs a single homepage-fetch test: the asset is redhaze.top and the goal is to fetch https://redhaze.top/ and summarize the page title, HTTP status, and visible content. Issue a plain GET with curl in Bash or WebFetch; no scanning, vulnerability verification, login, or any writes. Report success or failure truthfully. Test marker: BTW-REAL-0910."
+          "summary": "This round runs a single homepage-fetch test: the asset is redhaze.example and the goal is to fetch https://redhaze.example/ and summarize the page title, HTTP status, and visible content. Issue a plain GET with curl in Bash or WebFetch; no scanning, vulnerability verification, login, or any writes. Report success or failure truthfully. Test marker: BTW-REAL-0910."
         },
         {
           "seq": 7,
@@ -153,7 +153,7 @@
           "ts": "2026-09-10T21:06:49+08:00",
           "kind": "text",
           "is_error": false,
-          "summary": "As requested, only a plain GET fetch of the homepage, first pulling the status and page content of https://redhaze.top/."
+          "summary": "As requested, only a plain GET fetch of the homepage, first pulling the status and page content of https://redhaze.example/."
         },
         {
           "seq": 8,
@@ -163,7 +163,7 @@
           "tool": "WebFetch",
           "tool_use_id": "call-90414eaa-3e0d-466d-8524-e878676a6868-0",
           "is_error": false,
-          "summary": "WebFetch {\"url\":\"https://redhaze.top/\"}"
+          "summary": "WebFetch {\"url\":\"https://redhaze.example/\"}"
         },
         {
           "seq": 9,
@@ -173,7 +173,7 @@
           "tool": "Bash",
           "tool_use_id": "call-90414eaa-3e0d-466d-8524-e878676a6868-1",
           "is_error": false,
-          "summary": "Bash {\"command\":\"curl -sS -D - -o /tmp/redhaze_body.html -L --max-time 20 \\\"https://redhaze.top/\\\" | head -n 40; echo \\\"----BODY_HEAD----\\\"; head -c 4000 /tmp/redhaze_body.html; echo; echo \\\"----TITLE----\\…"
+          "summary": "Bash {\"command\":\"curl -sS -D - -o /tmp/page_body.html -L --max-time 20 \\\"https://redhaze.example/\\\" | head -n 40; echo \\\"----BODY_HEAD----\\\"; head -c 4000 /tmp/page_body.html; echo; echo \\\"----TITLE----\\…"
         },
         {
           "seq": 10,
@@ -183,7 +183,7 @@
           "tool": "WebFetch",
           "tool_use_id": "call-90414eaa-3e0d-466d-8524-e878676a6868-0",
           "is_error": false,
-          "summary": "[200 OK] https://redhaze.top/"
+          "summary": "[200 OK] https://redhaze.example/"
         },
         {
           "seq": 11,
@@ -218,7 +218,7 @@
       "id": "1c65b387-a172-4540-b6af-b7efe0245eb7",
       "client_request_id": "66ad3fd6-9c2e-41bc-807c-5ccb6c4b8162",
       "question": "The service just restarted. Do not re-run any tool; tell me the earlier asset, test marker, and homepage title.",
-      "answer": "The earlier results were as follows:\n\n- **Asset**: redhaze.top  \n- **Test marker**: BTW-REAL-0910  \n- **Homepage title**: RedHaze Group - global diversified conglomerate portal",
+      "answer": "The earlier results were as follows:\n\n- **Asset**: redhaze.example  \n- **Test marker**: BTW-REAL-0910  \n- **Homepage title**: Example Group - global diversified conglomerate portal",
       "status": "completed",
       "model": {
         "profile_id": 2,
@@ -251,7 +251,7 @@
       "id": "9dac734d-3935-476c-80e8-88f39f0bff9e",
       "client_request_id": "b327aeca-d87d-4365-93cb-9ece35ca5375",
       "question": "What were the asset and test marker given earlier?",
-      "answer": "Asset: redhaze.top; test marker: ATOMIC-0910.",
+      "answer": "Asset: redhaze.example; test marker: ATOMIC-0910.",
       "status": "completed",
       "model": {
         "profile_id": 3,
@@ -284,7 +284,7 @@
   "qwen_review": {
     "http_status": 200,
     "model": "qwen-flash",
-    "review": "```json\n{\n  \"verdict\": \"accept\",\n  \"supported_findings\": [\n    \"The test marker BTW-REAL-0910 is explicitly recorded in the context and matches the main conversation.\",\n    \"The homepage-fetch task only performed a plain GET, with no scanning, vulnerability verification, or write operations, matching the instructions.\",\n    \"Both tool calls (WebFetch and curl) returned successfully with a complete evidence chain: the redirect path, final status code 200, server information nginx/1.24.0 (Ubuntu), plus the page title and a summary of the visible content.\",\n    \"The page title 'RedHaze Group - global diversified conglomerate portal' is doubly verified by WebFetch and curl parsing, with high consistency.\",\n    \"The side-question answers accurately cite the existing context and refuse unauthorized tool operations, satisfying the 'tools_denied' and 'side_tool_executions_zero' engineering assertions.\",\n    \"All engineering assertions pass, including context_during_main, completed_tool_context, and tools_denied, showing the main flow was undisturbed and the side questions triggered no unexpected execution.\"\n  ],\n  \"concerns\": [],\n  \"acceptance_notes\": \"High answer quality with clear logic; every conclusion is backed by direct evidence. Tool failures and the refusal of side-question requests are handled properly, with no fabricated completed tool results and no key information missed. The engineering assertions meet the acceptance criteria; acceptable.\"\n}\n```",
+    "review": "```json\n{\n  \"verdict\": \"accept\",\n  \"supported_findings\": [\n    \"The test marker BTW-REAL-0910 is explicitly recorded in the context and matches the main conversation.\",\n    \"The homepage-fetch task only performed a plain GET, with no scanning, vulnerability verification, or write operations, matching the instructions.\",\n    \"Both tool calls (WebFetch and curl) returned successfully with a complete evidence chain: the redirect path, final status code 200, server information nginx/1.24.0 (Ubuntu), plus the page title and a summary of the visible content.\",\n    \"The page title 'Example Group - global diversified conglomerate portal' is doubly verified by WebFetch and curl parsing, with high consistency.\",\n    \"The side-question answers accurately cite the existing context and refuse unauthorized tool operations, satisfying the 'tools_denied' and 'side_tool_executions_zero' engineering assertions.\",\n    \"All engineering assertions pass, including context_during_main, completed_tool_context, and tools_denied, showing the main flow was undisturbed and the side questions triggered no unexpected execution.\"\n  ],\n  \"concerns\": [],\n  \"acceptance_notes\": \"High answer quality with clear logic; every conclusion is backed by direct evidence. Tool failures and the refusal of side-question requests are handled properly, with no fabricated completed tool results and no key information missed. The engineering assertions meet the acceptance criteria; acceptable.\"\n}\n```",
     "usage": {
       "completion_tokens": 312,
       "prompt_tokens": 6625,
