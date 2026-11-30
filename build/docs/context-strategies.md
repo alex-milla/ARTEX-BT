@@ -1,0 +1,49 @@
+# Context strategies: local models vs cloud APIs
+
+ARTEX automatically classifies every LLM profile into one of two regimes. The
+classification is pure (no database migration) and is visible in
+**System → LLM** as a green `Local · Chunked …K` or blue `Cloud · Full …K`
+badge.
+
+## Detection
+
+`agent/context_strategy.go` resolves the regime in this order:
+
+1. `ARTEX_CONTEXT_STRATEGY=local|cloud` — explicit operator override (wins over
+   everything).
+2. `format == "ollama"` or a base URL on loopback / RFC1918 / link-local /
+   `host.docker.internal` / `*.local` → **local**.
+3. A configured `context_window_k` of `64` or less → **local** (a small window
+   needs the local strategy even on a public API).
+4. Otherwise → **cloud**, with the historical 200K default when the window is
+   unset.
+
+When `context_window_k` is `0`, local profiles get a conservative fallback
+inferred from the model name (`:3b`/`:4b` → 8K, `:7b`/`:8b` → 16K, `:14b`–`:24b`
+→ 32K, `:27b`–`:70b` → 64K; unknown → 16K for local endpoints). Cloud profiles
+keep 200K. The API of a local server may override this once the operator sets
+the window explicitly.
+
+## What changes per regime
+
+| Setting | Local / small VRAM | Cloud / frontier API |
+|---|---|---|
+| Compaction floor | **4K** — an 8K/16K model compacts before overflowing | 32K (historical) |
+| Default window when unset | Inferred from model size (8K–64K) | 200K |
+| Worker KV prefix split | **On automatically** for windows ≤64K (`ARTEX_CACHE_PREFIX=0` still overrides) | Off unless `ARTEX_CACHE_PREFIX=1` |
+| System prompt / tools | Static prefix kept byte-identical between sibling workers so the GPU reuses VRAM cache | Unchanged |
+| Tool outputs | Large outputs are spilled to disk and handed over in bounded pieces with an index; recent turns stay verbatim | Standard spill / full history |
+
+No information is discarded in either regime: oversized outputs remain on disk
+under `<data>/spill/` (and `<data>/noa/` when NOA compaction is enabled) with
+paths handed to the model for on-demand `Read`/`Grep`.
+
+## Relevant settings
+
+- `ARTEX_CONTEXT_STRATEGY` — `auto` (default), `local`, `cloud`.
+- `ARTEX_CACHE_PREFIX` — `1` force on, `0` force off, unset = auto by window.
+- `ARTEX_CONTEXT_TELEMETRY` — keep on while measuring (`GET /api/llm/context/summary`).
+
+`docs/context-telemetry.md` has the byte/token breakdown that motivated these
+defaults: `tool_result` alone was 46.4% of worker input, and the system + tools
+prefix was ~76% of turn-1 input.

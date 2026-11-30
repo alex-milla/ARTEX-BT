@@ -179,15 +179,14 @@ func normalizeOllamaBaseURL(raw string) string {
 func (c Config) NeedsAPIKey() bool { return c.Format != FormatOllama }
 
 // CompactionWindow returns the model context window in TOKENS for compaction
-// thresholds, resolved from the user-configured size (ContextWindowK). 0/unset →
-// a 200K default; otherwise clamped to [32K, 1M] so compaction stays effective.
+// thresholds. Local / small-VRAM profiles get a 4K floor (so an 8K or 16K local
+// model actually compacts instead of overflowing); cloud / frontier profiles
+// keep the historical [32K, 1M] range. See context_strategy.go.
 func (c Config) CompactionWindow() int {
-	k := c.ContextWindowK
-	if k <= 0 {
-		k = defaultWindowK
-	}
-	if k < minWindowK {
-		k = minWindowK
+	class := ClassifyContext(c)
+	k := class.WindowK
+	if floor := CompactionFloorK(c); k < floor {
+		k = floor
 	}
 	if k > maxWindowK {
 		k = maxWindowK
@@ -195,21 +194,16 @@ func (c Config) CompactionWindow() int {
 	return k * 1000
 }
 
-// ContextWindowTokens returns the model's actual configured context window in
-// tokens (0/unset → 200K, capped at 1M) without the 32K compaction-math floor.
-// llmpool pre-filtering and sidequestion budgets use this so an 8K/16K profile
-// is not treated as 32K — that leak lets an oversize request hit the small
-// model, 400, and never fail over (shouldFailover ignores 400s).
+// ContextWindowTokens returns the model's usable context window in tokens
+// without the compaction floor. llmpool pre-filtering and sidequestion budgets
+// use this so an 8K/16K local profile is not treated as 32K — that leak lets an
+// oversize request hit the small model, 400, and never fail over.
 func (c Config) ContextWindowTokens() int {
-	k := c.ContextWindowK
-	if k <= 0 {
-		k = defaultWindowK
-	}
-	if k > maxWindowK {
-		k = maxWindowK
-	}
-	return k * 1000
+	return ClassifyContext(c).WindowK * 1000
 }
+
+// ContextClass exposes the resolved local/cloud regime for the GUI and docs.
+func (c Config) ContextClass() ContextClass { return ClassifyContext(c) }
 
 // compactionConfig builds the agent-core compaction config for a context window
 // in tokens. agentcore.NewSession wires the summarizer (same provider) when this

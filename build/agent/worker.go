@@ -412,17 +412,20 @@ func IsRunDirName(name string) bool {
 }
 
 // CachePrefixEnv is the opt-in environment flag enabling the worker system
-// prompt cache-prefix split (P3.5 phase C). Off by default: when unset/false,
-// worker system segments and DynamicBoundary are byte-identical to the legacy
-// layout. Planner, mainagent, chat, and goals are unaffected.
+// prompt cache-prefix split (P3.5 phase C). It is now also enabled automatically
+// for local / small-VRAM windows (<=64K) so a GPU does not re-prefill the static
+// system + tools on every sibling worker. Cloud / frontier windows keep the
+// legacy byte-identical layout unless the flag is set.
 const CachePrefixEnv = "ARTEX_CACHE_PREFIX"
 
-func cachePrefixEnabled() bool {
+func cachePrefixEnabled(windowTokens int) bool {
 	switch strings.ToLower(strings.TrimSpace(os.Getenv(CachePrefixEnv))) {
 	case "1", "true", "on", "yes":
 		return true
+	case "0", "false", "off", "no":
+		return false
 	}
-	return false
+	return windowTokens > 0 && windowTokens <= localWindowCeilingK*1000
 }
 
 // workerSystemParts splits workerSystem at the first per-intent volatile
@@ -647,7 +650,7 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 		}
 	}
 	dynamicTail += "\n\nStart executing the intent above: do only it, produce only facts, assets, findings, stop when done."
-	system, boundary := assembleWorkerSystem(staticPart, dynamicTail, def, cachePrefixEnabled())
+	system, boundary := assembleWorkerSystem(staticPart, dynamicTail, def, cachePrefixEnabled(w.window))
 	// The task-level deadline (injected via ctx) clamps this run's wall-clock budget +
 	// decides the wrap-up prompt (see taskclock.go).
 	tc := taskClockFrom(ctx)

@@ -8,9 +8,12 @@ func TestContextWindowTokensDoesNotApplyCompactionFloor(t *testing.T) {
 	}{
 		{0, 200_000, 200_000},
 		{-1, 200_000, 200_000},
-		{8, 8_000, 32_000},
-		{16, 16_000, 32_000},
-		{31, 31_000, 32_000},
+		// Windows <=64K now select the local context strategy (4K compaction
+		// floor) even on a cloud endpoint, so a small model compacts before it
+		// overflows instead of being forced to 32K.
+		{8, 8_000, 8_000},
+		{16, 16_000, 16_000},
+		{31, 31_000, 31_000},
 		{32, 32_000, 32_000},
 		{200, 200_000, 200_000},
 		{1000, 1_000_000, 1_000_000},

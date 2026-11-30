@@ -2851,5 +2851,9 @@
   "Restore completed": "恢复完成",
   "Step": "步骤",
   "Clear token": "清除 token",
-  "No release found on GitHub yet": "GitHub \u4e0a\u5c1a\u672a\u627e\u5230\u53d1\u5e03\u7248\u672c"
+  "No release found on GitHub yet": "GitHub 上尚未找到发布版本",
+  "Local · Chunked {k}K": "本地 · 分块 {k}K",
+  "Cloud · Full {k}K": "云端 · 完整 {k}K",
+  "Local context: stable KV prefix, bounded history and chunked tool output — no data is discarded": "本地上下文：稳定 KV 前缀、受限历史与分块工具输出——不会丢弃任何数据",
+  "Cloud API: full conversation history, native provider context": "云端 API：完整对话历史，由服务商原生管理上下文"
 }

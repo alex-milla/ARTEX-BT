@@ -113,6 +113,38 @@ function healthOf(p: LLMProfile, m?: LLMPoolMember): Health {
   return { label: t("Healthy"), cls: "border-emerald-500/50 text-emerald-600 dark:text-emerald-400" };
 }
 
+// Context regime badge: local / small-VRAM models get bounded, chunked contexts
+// and a VRAM-held KV prefix; cloud / frontier APIs keep the full history.
+// The backend classifies the same way (agent/context_strategy.go) — keep both in sync.
+type ContextRegime = { local: boolean; windowK: number; label: string; hint: string };
+function contextRegimeOf(p: LLMProfile): ContextRegime {
+  let host = "";
+  try {
+    host = new URL(p.base_url || "").hostname.toLowerCase();
+  } catch {
+    host = "";
+  }
+  const localEndpoint =
+    p.format === "ollama" ||
+    host === "localhost" ||
+    host === "host.docker.internal" ||
+    host.endsWith(".local") ||
+    /^(127\.|10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.)/.test(host);
+  const size = /(?:^|[-_:/])(\d+(?:\.\d+)?)b(?:$|[-_:/])/i.exec(p.model.toLowerCase());
+  const params = size ? Number(size[1]) : 0;
+  const inferred = params > 0 && params <= 4 ? 8 : params <= 8 ? 16 : params <= 24 ? 32 : params <= 70 ? 64 : 0;
+  const windowK = p.context_window_k || inferred || (localEndpoint ? 16 : 200);
+  const local = localEndpoint || windowK <= 64;
+  return {
+    local,
+    windowK,
+    label: local ? t("Local · Chunked {k}K", { k: windowK }) : t("Cloud · Full {k}K", { k: windowK }),
+    hint: local
+      ? t("Local context: stable KV prefix, bounded history and chunked tool output — no data is discarded")
+      : t("Cloud API: full conversation history, native provider context"),
+  };
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Pool settings drawer
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1069,6 +1101,7 @@ export default function LLMPage() {
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
             {profiles.map((p) => {
               const h = healthOf(p, health.get(p.id));
+              const regime = contextRegimeOf(p);
               return (
                 // biome-ignore lint/a11y/useSemanticElements: the card contains its own action buttons; a native <button> would nest buttons (invalid HTML)
                 <Card
@@ -1100,6 +1133,17 @@ export default function LLMPage() {
                           <span className="truncate font-medium text-sm">{p.name}</span>
                           <Badge variant="outline" className="uppercase" lang="en">
                             {p.format}
+                          </Badge>
+                          <Badge
+                            variant="outline"
+                            title={regime.hint}
+                            className={cn(
+                              regime.local
+                                ? "border-emerald-500/50 text-emerald-600 dark:text-emerald-400"
+                                : "border-sky-500/50 text-sky-600 dark:text-sky-400",
+                            )}
+                          >
+                            {regime.label}
                           </Badge>
                           <Badge variant="outline" className={cn("ml-auto", h.cls)} title={h.hint}>
                             {h.label}

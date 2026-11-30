@@ -2,6 +2,29 @@
 
 All notable changes to this project are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.0.7-BT] - 2026-11-30
+
+### Added
+
+- **Automatic Local vs Cloud context strategies.** LLM profiles are now
+  classified without any schema change (`agent/context_strategy.go`): Ollama,
+  loopback/LAN endpoints and windows ≤64K use the **local** strategy; cloud APIs
+  keep the full-context behaviour. `ARTEX_CONTEXT_STRATEGY=local|cloud` overrides
+  the automatic choice.
+- Local profiles get a **4K compaction floor** instead of 32K, a conservative
+  inferred window from the model name when unset (3B→8K, 8B→16K, 14–24B→32K,
+  27–70B→64K), and an **automatic worker KV-prefix split** for windows ≤64K.
+- **Visible regime badge** in System → LLM: green `Local · Chunked …K` or blue
+  `Cloud · Full …K`, with a tooltip explaining that local mode keeps oversized
+  tool output on disk in bounded pieces and discards nothing.
+- `docs/context-strategies.md`.
+
+### Changed
+
+- Existing cloud/frontier profiles are unchanged (200K default, 32K compaction
+  floor, legacy prompt layout). `ARTEX_CACHE_PREFIX=0` still forces the old
+  layout on a local profile.
+
 ## [0.0.6-BT] - 2026-11-30
 
 ### Fixed
