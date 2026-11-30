@@ -1050,7 +1050,8 @@ export const api = {
   settings: () => get<Settings>(`/settings`),
   setSettings: (patch: Partial<Settings>) => put<Settings>(`/settings`, patch),
   // ---- GitHub self-update ----
-  updateStatus: () => get<UpdateStatus>("/system/update/status"),
+  updateStatus: (force = false) =>
+    get<UpdateStatus>(`/system/update/status${force ? "?refresh=1" : ""}`),
   updateConfig: (patch: Partial<UpdateConfig>) => put<UpdateStatus>("/system/update/config", patch),
   updateCheck: () => post<UpdateStatus>("/system/update/check"),
   updateInstall: (force = false) => post<UpdateStatus>("/system/update/install", { force }),

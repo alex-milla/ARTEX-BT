@@ -160,7 +160,22 @@ func decodeUpdateRequest(w http.ResponseWriter, r *http.Request, value any) bool
 }
 
 // GET /api/system/update/status
-func (s *Server) updateStatus(w http.ResponseWriter, _ *http.Request) {
+//
+// The CMS reference this was ported from (md/sistema-actualizaciones-github.md,
+// §5 and §8) checks GitHub on every page load/refresh. Do the same here: a
+// status request with no cached result (or an explicit ?refresh=1, used by the
+// GUI Refresh button) performs Check before answering, so the UI never shows
+// a stale "No updates available" after a new release is published.
+func (s *Server) updateStatus(w http.ResponseWriter, r *http.Request) {
+	status := s.updates.Status()
+	force := r.URL.Query().Get("refresh") == "1"
+	if force || status.LatestVersion == "" {
+		if err := s.updates.Check(r.Context()); err != nil {
+			// A transient GitHub/network error must not break the page: report
+			// the cached status and let the GUI show the check error on demand.
+			_ = err
+		}
+	}
 	writeJSON(w, http.StatusOK, maskedUpdateStatus(s.updates.Status(), s.updateTokenConfigured()))
 }
 

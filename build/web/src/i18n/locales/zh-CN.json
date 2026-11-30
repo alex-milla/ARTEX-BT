@@ -2850,5 +2850,6 @@
   "Waiting for the server to restart…": "正在等待服务器重启…",
   "Restore completed": "恢复完成",
   "Step": "步骤",
-  "Clear token": "清除 token"
+  "Clear token": "清除 token",
+  "No release found on GitHub yet": "GitHub \u4e0a\u5c1a\u672a\u627e\u5230\u53d1\u5e03\u7248\u672c"
 }

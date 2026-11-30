@@ -16,9 +16,6 @@ import { api } from "@/lib/api";
 import type { UpdateConfig, UpdateMode, UpdateStatus } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
-const UPDATE_AUTO_CHECK_KEY = "artex.update.lastCheck";
-const UPDATE_AUTO_CHECK_TTL = 10 * 60 * 1000; // 10 minutes; manual check always forces
-
 function fmtTime(value: string): string {
   if (!value) return "—";
   const n = Date.parse(value);
@@ -42,55 +39,39 @@ export default function SystemUpdatePage() {
   const [mode, setMode] = React.useState<UpdateMode>("release");
   const [token, setToken] = React.useState("");
 
-  const load = React.useCallback(() => {
-    api
-      .updateStatus()
-      .then((s) => {
-        setStatus(s);
-        setRepo(s.config.repo);
-        setBranch(s.config.branch || "main");
-        setMode(s.config.mode || "release");
-      })
-      .catch((e: unknown) => toast.error(t("Failed to load reports: {error}", { error: (e as Error).message })))
-      .finally(() => setLoaded(true));
+  // GET /api/system/update/status now refreshes GitHub on its own when there is
+  // no cached check (or with ?refresh=1), mirroring the M4-CMS reference where
+  // every page load/refresh shows the real latest release.
+  const apply = React.useCallback((s: UpdateStatus) => {
+    setStatus(s);
+    setRepo(s.config.repo);
+    setBranch(s.config.branch || "main");
+    setMode(s.config.mode || "release");
   }, []);
 
-  // Auto-check GitHub once shortly after opening the page. The timestamp keeps
-  // repeated visits inside the TTL from hitting the GitHub API every time; the
-  // Check button and a config save always force a fresh check.
-  const runCheck = React.useCallback((force: boolean) => {
-    if (!force) {
-      let last = 0;
-      try {
-        last = Number(window.localStorage.getItem(UPDATE_AUTO_CHECK_KEY) ?? 0);
-      } catch {
-        // storage blocked: fall through and check
-      }
-      if (Date.now() - last < UPDATE_AUTO_CHECK_TTL) return;
-    }
+  const load = React.useCallback(
+    (force = false) => {
+      api
+        .updateStatus(force)
+        .then(apply)
+        .catch((e: unknown) => toast.error(t("Failed to check for updates: {error}", { error: (e as Error).message })))
+        .finally(() => setLoaded(true));
+    },
+    [apply],
+  );
+
+  const runCheck = React.useCallback(() => {
     setChecking(true);
     api
       .updateCheck()
-      .then((s) => {
-        setStatus(s);
-        try {
-          window.localStorage.setItem(UPDATE_AUTO_CHECK_KEY, String(Date.now()));
-        } catch {
-          // storage blocked: the check still succeeded in memory
-        }
-      })
+      .then(apply)
       .catch((e: unknown) => toast.error(t("Failed to check for updates: {error}", { error: (e as Error).message })))
       .finally(() => setChecking(false));
-  }, []);
+  }, [apply]);
 
   React.useEffect(() => {
     load();
   }, [load]);
-
-  React.useEffect(() => {
-    if (!loaded) return;
-    runCheck(false);
-  }, [loaded, runCheck]);
 
   // While a job runs, poll the status endpoint. Once the binary has been swapped
   // and the service restarts, wait for /api/health to answer with the new
@@ -136,7 +117,7 @@ export default function SystemUpdatePage() {
         setStatus(s);
         setToken("");
         toast.success(t("Update configuration saved"));
-        runCheck(true);
+        runCheck();
       })
       .catch((e: unknown) =>
         toast.error(t("Failed to save update configuration: {error}", { error: (e as Error).message })),
@@ -144,7 +125,7 @@ export default function SystemUpdatePage() {
       .finally(() => setBusy(false));
   };
 
-  const check = () => runCheck(true);
+  const check = () => runCheck();
 
   const install = (force: boolean) => {
     if (force && !window.confirm(t("Confirm forcing a reinstall?"))) return;
@@ -183,7 +164,7 @@ export default function SystemUpdatePage() {
             {t("GitHub Release binary")} · {t("Source branch build")}
           </p>
         </div>
-        <Button variant="outline" size="sm" onClick={load} disabled={busy}>
+        <Button variant="outline" size="sm" onClick={() => load(true)} disabled={busy || checking}>
           <RefreshCwIcon /> {t("Refresh")}
         </Button>
       </div>
@@ -308,7 +289,7 @@ export default function SystemUpdatePage() {
             </p>
           )}
           {loaded && status && !status.update_available && !status.latest_version && (
-            <p className="text-muted-foreground text-xs">{t("No updates available")}</p>
+            <p className="text-muted-foreground text-xs">{t("No release found on GitHub yet")}</p>
           )}
           {status?.restart_required && (
             <p className="text-amber-600 dark:text-amber-400">

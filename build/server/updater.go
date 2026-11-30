@@ -246,8 +246,18 @@ func assertGitHubURL(raw string) error {
 	}
 }
 
+// updateAPIPath builds a GitHub REST path. The repository is "owner/repo": the
+// slash between the two segments must stay a literal path separator. Using
+// url.PathEscape on the whole value turns it into "owner%2Frepo", which GitHub
+// answers with 404 (both /releases/latest and the /tags fallback silently
+// fail). The repo is validated by updateRepoRE, so each segment is safe to
+// escape on its own.
 func updateAPIPath(cfg UpdateConfig, suffix string) string {
-	return "/repos/" + url.PathEscape(cfg.Repo) + suffix
+	owner, name, ok := strings.Cut(cfg.Repo, "/")
+	if !ok || owner == "" || name == "" {
+		return "/repos/" + url.PathEscape(cfg.Repo) + suffix
+	}
+	return "/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(name) + suffix
 }
 
 func githubJSON(ctx context.Context, cfg UpdateConfig, path string, out any) error {
@@ -323,7 +333,9 @@ func (m *UpdateManager) Check(ctx context.Context) error {
 		m.status.AssetURL = asset.BrowserDownloadURL
 		m.status.ChecksumURL = ""
 		for _, candidate := range rel.Assets {
-			if strings.EqualFold(candidate.Name, "SHA256SUMS") {
+			// Releases ship either "SHA256SUMS" or a versioned name such as
+			// "SHA256SUMS-0.0.5-BT". Both are valid checksum manifests.
+			if strings.HasPrefix(strings.ToUpper(strings.TrimSpace(candidate.Name)), "SHA256SUMS") {
 				m.status.ChecksumURL = candidate.BrowserDownloadURL
 				break
 			}

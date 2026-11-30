@@ -34,6 +34,19 @@ func TestNormalizeUpdateConfig(t *testing.T) {
 	}
 }
 
+func TestUpdateAPIPath(t *testing.T) {
+	// Regression: url.PathEscape on the whole "owner/repo" escaped the slash to
+	// %2F, so GitHub answered 404 and the updater never saw any release.
+	got := updateAPIPath(UpdateConfig{Repo: "alex-milla/ARTEX-BT"}, "/releases/latest")
+	want := "/repos/alex-milla/ARTEX-BT/releases/latest"
+	if got != want {
+		t.Fatalf("updateAPIPath = %q, want %q", got, want)
+	}
+	if strings.Contains(got, "%2F") {
+		t.Fatalf("repository slash was escaped: %q", got)
+	}
+}
+
 func TestAssertGitHubURL(t *testing.T) {
 	if err := assertGitHubURL("https://api.github.com/repos/a/b"); err != nil {
 		t.Fatal(err)

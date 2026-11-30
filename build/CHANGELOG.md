@@ -2,6 +2,25 @@
 
 All notable changes to this project are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.0.6-BT] - 2026-11-30
+
+### Fixed
+
+- **GitHub update detection was broken**: `updateAPIPath` escaped the whole
+  `owner/repo` value with `url.PathEscape`, turning the separator into `%2F`;
+  GitHub answered 404 and `/releases/latest` plus the `/tags` fallback never
+  returned a release. The owner and name are now escaped separately, so the
+  slash stays a real path separator. Regression test added.
+- **Refresh now actually checks GitHub**: `GET /api/system/update/status`
+  refreshes from GitHub when no version is cached (or with `?refresh=1`), and
+  the GUI **Refresh** button requests that forced check instead of only reading
+  the in-memory status. The 10-minute `localStorage` gate on page open was
+  removed: opening or refreshing the page shows the real latest release.
+- **Versioned checksum files are recognised**: `SHA256SUMS-0.0.5-BT` (and any
+  `SHA256SUMS*`) is now detected as the checksum asset.
+- The empty state says “No release found on GitHub yet” instead of the
+  misleading “No updates available”.
+
 ## [0.0.5-BT] - 2026-11-30
 
 ### Security
