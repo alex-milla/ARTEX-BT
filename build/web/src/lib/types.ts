@@ -1252,6 +1252,8 @@ export interface LLMProfile {
   rate_per_second: number;
   rate_per_minute: number;
   context_window_k?: number;
+  // Per-profile context mode: "auto" (detect) | "local" (chunked/VRAM) | "cloud" (full history)
+  context_strategy?: "auto" | "local" | "cloud";
   // Thinking switch (thinking.type): ""=not sent (default) | "disabled"=off | "enabled"=on
   thinking_type?: string;
   // Thinking effort: ""=not sent (default) | "low"/"medium"/"high"/"xhigh"/"max"

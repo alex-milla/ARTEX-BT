@@ -2125,7 +2125,7 @@ func (s *Server) pgListProfiles(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err.Error())
 		return
 	}
-	writeJSON(w, 200, map[string]any{"profiles": llmProfileDTOs(ps)})
+	writeJSON(w, 200, map[string]any{"profiles": llmProfileDTOs(ps, pg)})
 }
 
 func (s *Server) pgSaveProfile(w http.ResponseWriter, r *http.Request) {
@@ -2150,6 +2150,8 @@ func (s *Server) pgSaveProfile(w http.ResponseWriter, r *http.Request) {
 		PriceOutputPerM     *float64 `json:"price_output_per_m"`
 		PriceCacheReadPerM  *float64 `json:"price_cache_read_per_m"`
 		PriceCacheWritePerM *float64 `json:"price_cache_write_per_m"`
+		// Per-profile context mode; absent = keep the stored mode (auto by default).
+		ContextStrategy *string `json:"context_strategy"`
 	}
 	if err := decode(w, r, &body); err != nil {
 		writeErr(w, 400, err.Error())
@@ -2263,6 +2265,12 @@ func (s *Server) pgSaveProfile(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return
+	}
+	if body.ContextStrategy != nil && id > 0 {
+		if err := s.persistProfileContextStrategy(pg, id, *body.ContextStrategy); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
 	}
 	// Editing a profile rebuilds any task pinned to it on its next round. Reapply
 	// the active profile too: the global fallback and explicit task chains must

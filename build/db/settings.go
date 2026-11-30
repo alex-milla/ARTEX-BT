@@ -46,6 +46,13 @@ ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`, key
 	return err
 }
 
+// DeleteSetting removes a setting. Used by per-profile overrides where "auto"
+// means "no override stored" — the key simply disappears and detection resumes.
+func (d *DB) DeleteSetting(key string) error {
+	_, err := d.Exec(`DELETE FROM settings WHERE key=$1`, key)
+	return err
+}
+
 // InsertSettingIfAbsent writes only when the key does not exist yet; an existing key is
 // kept as-is and inserted=false is returned.
 // For keys like auth.password_hash that "may only be set on first run": the judgment rests

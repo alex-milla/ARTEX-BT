@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/traffic"
 )
@@ -625,6 +626,7 @@ type LLMProfileDTO struct {
 	RatePerSecond   float64 `json:"rate_per_second"`
 	RatePerMinute   float64 `json:"rate_per_minute"`
 	ContextWindowK  int     `json:"context_window_k"`
+	ContextStrategy string  `json:"context_strategy"` // auto | local | cloud
 	ThinkingType    string  `json:"thinking_type"`
 	ReasoningEffort string  `json:"reasoning_effort"`
 	IsDefault       bool    `json:"is_default"`
@@ -657,7 +659,11 @@ type LLMProfileDTO struct {
 	PriceCacheWritePerM float64 `json:"price_cache_write_per_m"`
 }
 
-func llmProfileDTO(p *db.LLMProfile) LLMProfileDTO {
+func llmProfileDTO(p *db.LLMProfile, d *db.DB) LLMProfileDTO {
+	strategy := "auto"
+	if p != nil {
+		strategy = agent.NormalizeStrategy(profileContextStrategy(d, p.ID))
+	}
 	return LLMProfileDTO{
 		ID:               i64s(p.ID),
 		Name:             p.Name,
@@ -670,6 +676,7 @@ func llmProfileDTO(p *db.LLMProfile) LLMProfileDTO {
 		RatePerSecond:    p.RatePerSecond,
 		RatePerMinute:    p.RatePerMinute,
 		ContextWindowK:   p.ContextWindowK,
+		ContextStrategy:  strategy,
 		ThinkingType:     p.ThinkingType,
 		ReasoningEffort:  p.ReasoningEffort,
 		IsDefault:        p.IsDefault,
@@ -690,10 +697,10 @@ func llmProfileDTO(p *db.LLMProfile) LLMProfileDTO {
 	}
 }
 
-func llmProfileDTOs(in []*db.LLMProfile) []LLMProfileDTO {
+func llmProfileDTOs(in []*db.LLMProfile, d *db.DB) []LLMProfileDTO {
 	out := make([]LLMProfileDTO, 0, len(in))
 	for _, p := range in {
-		out = append(out, llmProfileDTO(p))
+		out = append(out, llmProfileDTO(p, d))
 	}
 	return out
 }

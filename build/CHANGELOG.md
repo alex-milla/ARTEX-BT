@@ -2,6 +2,27 @@
 
 All notable changes to this project are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.0.9-BT] - 2026-11-30
+
+### Added
+
+- **Per-profile `Context mode` selector** in System → LLM → Edit/New:
+  `Auto (detect)`, `Local · Chunked (VRAM-friendly)` or
+  `Cloud · Full history (large API)`. The explicit choice wins over automatic
+  detection and over `ARTEX_CONTEXT_STRATEGY`, so an external API can be forced
+  to full context and a local model can be forced to chunked mode.
+- The mode is stored per profile in the generic `settings` table under
+  `llm_profile_context_mode.<id>` — **no numbered migration**, no checksum
+  drift on existing installs. Selecting `Auto` deletes the key and restores
+  detection.
+
+### Fixed
+
+- **Cloud API profiles were mislabelled `Local · Chunked 16K`**: the model-size
+  inference treated an absent `...B` suffix as `0B` and the `params <= 8` branch
+  matched (0 <= 8). Models without a size hint now get no inference and fall
+  back to the endpoint/cloud rule.
+
 ## [0.0.8-BT] - 2026-11-30
 
 ### Fixed

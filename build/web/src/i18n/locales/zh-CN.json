@@ -2855,5 +2855,10 @@
   "Local · Chunked {k}K": "本地 · 分块 {k}K",
   "Cloud · Full {k}K": "云端 · 完整 {k}K",
   "Local context: stable KV prefix, bounded history and chunked tool output — no data is discarded": "本地上下文：稳定 KV 前缀、受限历史与分块工具输出——不会丢弃任何数据",
-  "Cloud API: full conversation history, native provider context": "云端 API：完整对话历史，由服务商原生管理上下文"
+  "Cloud API: full conversation history, native provider context": "云端 API：完整对话历史，由服务商原生管理上下文",
+  "Auto (detect from endpoint and window)": "自动（根据端点和窗口检测）",
+  "Local · Chunked (VRAM-friendly)": "本地 · 分块（节省显存）",
+  "Cloud · Full history (large API)": "云端 · 完整历史（大型 API）",
+  "Context mode": "上下文模式",
+  "<b>Auto</b> detects local endpoints/small windows and enables bounded, chunked contexts with a stable VRAM KV prefix. <b>Local</b> forces that mode even on a remote API; <b>Cloud</b> forces full-history context even on a local model.": "<b>自动</b>会检测本地端点/小窗口，启用受限的分块上下文与稳定的显存 KV 前缀。<b>本地</b>即使在远程 API 上也强制该模式；<b>云端</b>即使在本地模型上也强制完整历史上下文。"
 }

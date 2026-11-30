@@ -108,10 +108,11 @@ func InferWindowK(model string) int {
 	}
 }
 
-// strategyOverride reads the explicit operator override. Anything other than
-// local/cloud means auto.
-func strategyOverride() string {
-	switch strings.ToLower(strings.TrimSpace(os.Getenv("ARTEX_CONTEXT_STRATEGY"))) {
+// NormalizeStrategy accepts "auto", "local", "cloud" (case-insensitive);
+// anything else is auto. Used by both the per-profile config and the env
+// override so a bad value never disables the automatic detection.
+func NormalizeStrategy(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
 	case StrategyLocal:
 		return StrategyLocal
 	case StrategyCloud:
@@ -121,10 +122,18 @@ func strategyOverride() string {
 	}
 }
 
+// Per-profile override wins over the process-wide env override.
+func strategyOverride(cfg Config) string {
+	if s := NormalizeStrategy(cfg.ContextStrategy); s != StrategyAuto {
+		return s
+	}
+	return NormalizeStrategy(os.Getenv("ARTEX_CONTEXT_STRATEGY"))
+}
+
 // ClassifyContext resolves the regime for a config. Explicit user-set
 // ContextWindowK always wins over inference; only 0/unset triggers detection.
 func ClassifyContext(cfg Config) ContextClass {
-	override := strategyOverride()
+	override := strategyOverride(cfg)
 	local := false
 	reason := "configured window"
 

@@ -38,6 +38,20 @@ No information is discarded in either regime: oversized outputs remain on disk
 under `<data>/spill/` (and `<data>/noa/` when NOA compaction is enabled) with
 paths handed to the model for on-demand `Read`/`Grep`.
 
+## Per-profile override (recommended)
+
+Each LLM profile has a **Context mode** field in System → LLM → Edit/New:
+
+- `Auto (detect from endpoint and window)` — default, uses the rules above.
+- `Local · Chunked (VRAM-friendly)` — forces the local strategy even on a
+  remote API.
+- `Cloud · Full history (large API)` — forces full context even on a local
+  endpoint.
+
+The choice is saved in `settings` under `llm_profile_context_mode.<profile id>`
+(no database migration). Choosing `Auto` removes the key. Precedence:
+**per-profile mode → `ARTEX_CONTEXT_STRATEGY` → automatic detection**.
+
 ## Relevant settings
 
 - `ARTEX_CONTEXT_STRATEGY` — `auto` (default), `local`, `cloud`.

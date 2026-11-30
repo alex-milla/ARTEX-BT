@@ -50,6 +50,10 @@ type Config struct {
 	// CompactionWindow applies a 32K floor for compaction math; ContextWindowTokens
 	// does not, so routing and side-question budgets see the real window. 0 = default.
 	ContextWindowK int
+	// ContextStrategy is the per-profile context mode: ""/auto (detect from
+	// endpoint, window and model size), "local" (bounded/chunked + VRAM KV
+	// prefix), "cloud" (full history). See context_strategy.go.
+	ContextStrategy string
 	// ThinkingType independently controls the thinking "on/off" field (thinking.type):
 	//   "" = don't send (default, compatible with models that don't support the field);
 	//   "disabled" = explicitly off; "enabled" = on. Fully decoupled from

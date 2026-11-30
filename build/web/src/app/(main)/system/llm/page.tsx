@@ -69,6 +69,11 @@ const MAX_TOKENS_FIELD_HINTS: Record<string, string> = {
 // keyless local-server format (base URL defaults to http://127.0.0.1:11434/v1).
 type ProfileFormat = "anthropic" | "openai" | "openai-responses" | "ollama" | "bedrock-gateway";
 const OLLAMA_DEFAULT_BASE_URL = "http://127.0.0.1:11434/v1";
+const CONTEXT_MODES: { value: "auto" | "local" | "cloud"; label: string }[] = [
+  { value: "auto", label: t("Auto (detect from endpoint and window)") },
+  { value: "local", label: t("Local · Chunked (VRAM-friendly)") },
+  { value: "cloud", label: t("Cloud · Full history (large API)") },
+];
 const EFFORT_LEVELS: { value: string; label: string }[] = [
   { value: NONE, label: t("Not sent (default)") },
   { value: "low", label: "low" },
@@ -132,9 +137,13 @@ function contextRegimeOf(p: LLMProfile): ContextRegime {
     /^(127\.|10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.)/.test(host);
   const size = /(?:^|[-_:/])(\d+(?:\.\d+)?)b(?:$|[-_:/])/i.exec(p.model.toLowerCase());
   const params = size ? Number(size[1]) : 0;
-  const inferred = params > 0 && params <= 4 ? 8 : params <= 8 ? 16 : params <= 24 ? 32 : params <= 70 ? 64 : 0;
+  // A model name without a "...B" suffix has no size hint: return 0 instead
+  // of falling through to "params <= 8" (0 <= 8 was true and mislabelled cloud
+  // APIs like deepseek-v4-1-flash as Local · Chunked 16K).
+  const inferred = params <= 0 ? 0 : params <= 4 ? 8 : params <= 8 ? 16 : params <= 24 ? 32 : params <= 70 ? 64 : 0;
   const windowK = p.context_window_k || inferred || (localEndpoint ? 16 : 200);
-  const local = localEndpoint || windowK <= 64;
+  // An explicit per-profile mode always wins over detection.
+  const local = p.context_strategy === "local" ? true : p.context_strategy === "cloud" ? false : localEndpoint || windowK <= 64;
   return {
     local,
     windowK,
@@ -377,6 +386,7 @@ function ProfileSheet({
   const [rps, setRps] = React.useState("0");
   const [rpm, setRpm] = React.useState("0");
   const [cw, setCw] = React.useState("0"); // context window (K tokens); 0 = default 200K
+  const [contextMode, setContextMode] = React.useState<"auto" | "local" | "cloud">("auto");
   const [prices, setPrices] = React.useState({ input: "0", output: "0", cacheRead: "0", cacheWrite: "0" }); // EUR per 1M tokens; 0 = unset
   const [thinkingType, setThinkingType] = React.useState(NONE);
   const [effort, setEffort] = React.useState(NONE);
@@ -413,6 +423,7 @@ function ProfileSheet({
     setRps(String(profile?.rate_per_second ?? 0));
     setRpm(String(profile?.rate_per_minute ?? 0));
     setCw(String(profile?.context_window_k ?? 0));
+    setContextMode(profile?.context_strategy === "local" || profile?.context_strategy === "cloud" ? profile.context_strategy : "auto");
     setPrices({
       input: String(profile?.price_input_per_m ?? 0),
       output: String(profile?.price_output_per_m ?? 0),
@@ -523,6 +534,7 @@ function ProfileSheet({
         rate_per_second: Number(rps) || 0,
         rate_per_minute: Number(rpm) || 0,
         context_window_k: Number(cw) || 0,
+        context_strategy: contextMode,
         price_input_per_m: Math.max(0, Number(prices.input) || 0),
         price_output_per_m: Math.max(0, Number(prices.output) || 0),
         price_cache_read_per_m: Math.max(0, Number(prices.cacheRead) || 0),
@@ -813,6 +825,33 @@ function ProfileSheet({
               "Rate limits of 0 mean unlimited, shared across all agents. The context window is in K (thousand tokens); 0 = the 200K default, capped at 1000 (i.e. 1M). Setting it too high keeps compression from ever triggering.",
             )}
           </p>
+
+          <div className="grid gap-3 rounded-lg border p-3">
+            <div className="flex items-center justify-between gap-4">
+              <div className="grid gap-0.5">
+                <Label>{t("Context mode")}</Label>
+                <p className="text-muted-foreground text-xs">
+                  {rich(
+                    t(
+                      "<b>Auto</b> detects local endpoints/small windows and enables bounded, chunked contexts with a stable VRAM KV prefix. <b>Local</b> forces that mode even on a remote API; <b>Cloud</b> forces full-history context even on a local model.",
+                    ),
+                  )}
+                </p>
+              </div>
+              <Select value={contextMode} onValueChange={(v) => setContextMode(v as "auto" | "local" | "cloud")}>
+                <SelectTrigger className="w-64 shrink-0">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {CONTEXT_MODES.map((o) => (
+                    <SelectItem key={o.value} value={o.value}>
+                      {o.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
 
           <div className="grid gap-4 sm:grid-cols-4">
             {(

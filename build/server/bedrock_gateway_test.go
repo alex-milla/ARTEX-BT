@@ -51,7 +51,7 @@ func TestBedrockGatewaySavedProfileAndConnection(t *testing.T) {
 		if p.ID != id {
 			continue
 		}
-		b, _ := json.Marshal(llmProfileDTO(p))
+		b, _ := json.Marshal(llmProfileDTO(p, m.pg))
 		if !strings.Contains(string(b), `"custom_headers_set":true`) || strings.Contains(string(b), token) || strings.Contains(string(b), "synthetic-route") {
 			t.Fatal("profile DTO exposed a secret or omitted header status")
 		}

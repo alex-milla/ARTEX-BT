@@ -1288,6 +1288,7 @@ export const api = {
     rate_per_second?: number;
     rate_per_minute?: number;
     context_window_k?: number;
+    context_strategy?: "auto" | "local" | "cloud"; // per-profile context mode
     // Cost ledger, EUR per 1M tokens; 0 = unset. Sent on every save, which rewrites all four.
     price_input_per_m?: number;
     price_output_per_m?: number;

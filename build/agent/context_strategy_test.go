@@ -75,6 +75,17 @@ func TestClassifyContext(t *testing.T) {
 	if forced.Local || forced.WindowK != 16 {
 		t.Fatalf("explicit cloud override = %+v", forced)
 	}
+
+	// Per-profile override wins over the process-wide env override.
+	perProfile := ClassifyContext(Config{Format: FormatOllama, Model: "qwen2.5:7b", ContextStrategy: StrategyLocal})
+	if !perProfile.Local || perProfile.Strategy != StrategyLocal {
+		t.Fatalf("per-profile local override = %+v", perProfile)
+	}
+	for _, bad := range []string{"", "magic", "AUTO"} {
+		if got := NormalizeStrategy(bad); got != StrategyAuto {
+			t.Errorf("NormalizeStrategy(%q) = %q, want auto", bad, got)
+		}
+	}
 }
 
 func TestCachePrefixAutoForLocalWindows(t *testing.T) {
