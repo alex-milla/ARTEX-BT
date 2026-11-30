@@ -2,6 +2,22 @@
 
 All notable changes to this project are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.0.10-BT] - 2026-11-30
+
+### Fixed
+
+- **GUI update failed at the smoke test with `permission denied`**: ZIP entries
+  have no reliable unix mode and were extracted as `0644`; `defaultUpdateSmokeTest`
+  then tried to `fork/exec` that non-executable file. Extraction now gives the
+  binary and `*.sh` scripts `0755`, and the smoke test calls `ensureExecutable`
+  before exec (adds execute bits only, never removes read/write bits).
+- **Restore left a non-executable binary** when a backup had lost its `+x` bit:
+  restored binaries are always written with `0755`.
+- **Restore now rewrites `VERSION`** from the restored manifest, so the GUI no
+  longer reports a newer version after rolling back a binary.
+- Real (non-mocked) smoke test added for the extracted binary; skipped on
+  Windows hosts, where unix exec bits do not exist.
+
 ## [0.0.9-BT] - 2026-11-30
 
 ### Added

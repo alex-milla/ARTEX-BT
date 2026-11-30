@@ -352,7 +352,15 @@ func extractReleaseZip(zipPath, destRoot string) error {
 		if err != nil {
 			return err
 		}
-		out, err := os.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
+		// Zip entries carry no reliable unix mode. Binaries and shell scripts
+		// need the execute bit here already: the smoke test runs the extracted
+		// binary in place, and a 0644 file fails with "permission denied".
+		mode := os.FileMode(0o644)
+		base := strings.ToLower(filepath.Base(clean))
+		if base == currentBinaryName() || strings.HasSuffix(base, ".sh") {
+			mode = 0o755
+		}
+		out, err := os.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, mode)
 		if err != nil {
 			src.Close()
 			return err
@@ -652,7 +660,10 @@ func restoreUpdateBackup(root, name string, now time.Time) error {
 		if err != nil {
 			return err
 		}
-		if err := writeFileAtomic(filepath.Join(root, currentBinaryName()), data, fi.Mode().Perm()); err != nil {
+		// Always restore the binary as executable: a backup taken from a
+		// tree whose +x bit was lost must not leave a dead service behind.
+		mode := fi.Mode().Perm() | 0o755
+		if err := writeFileAtomic(filepath.Join(root, currentBinaryName()), data, mode); err != nil {
 			return err
 		}
 	}
@@ -666,6 +677,13 @@ func restoreUpdateBackup(root, name string, now time.Time) error {
 		}
 	} else if err := saveUpdateManifest(root, manifest); err != nil {
 		return err
+	}
+	// Keep VERSION consistent with the restored manifest: without this the GUI
+	// would report the newer version after rolling a binary back.
+	if v := strings.TrimSpace(manifest.Version); v != "" {
+		if err := writeFileAtomic(filepath.Join(root, updateVersionFile), []byte(v+"\n"), 0o644); err != nil {
+			return err
+		}
 	}
 	return nil
 }

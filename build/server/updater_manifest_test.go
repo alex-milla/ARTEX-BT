@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -178,6 +179,66 @@ func TestExtractReleaseZipAcceptsDirectoryEntries(t *testing.T) {
 	}
 	if data, err := os.ReadFile(filepath.Join(root, "VERSION")); err != nil || string(data) != "0.0.8-BT\n" {
 		t.Fatalf("VERSION = %q, %v", data, err)
+	}
+}
+
+func TestExtractedBinaryIsExecutable(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("unix exec bits")
+	}
+	// Regression: zip entries extracted at 0644 made fork/exec fail with
+	// "permission denied" in defaultUpdateSmokeTest (v0.0.7/0.0.9 GUI install).
+	script := "#!/bin/sh\nexit 0\n"
+	zipPath := makeTestZip(t, map[string]string{
+		"artex-0.0.10-BT-linux-amd64/" + currentBinaryName(): script,
+		"artex-0.0.10-BT-linux-amd64/start.sh":               script,
+		"artex-0.0.10-BT-linux-amd64/VERSION":                "0.0.10-BT\n",
+	})
+	dest := t.TempDir()
+	if err := extractReleaseZip(zipPath, dest); err != nil {
+		t.Fatal(err)
+	}
+	root, err := findReleaseRoot(dest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{currentBinaryName(), "start.sh"} {
+		p := filepath.Join(root, name)
+		fi, err := os.Stat(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if fi.Mode().Perm()&0o111 == 0 {
+			t.Errorf("%s extracted without exec bits: %v", name, fi.Mode().Perm())
+		}
+	}
+	// The real default smoke test (no mock) must now fork/exec successfully.
+	if err := defaultUpdateSmokeTest(filepath.Join(root, currentBinaryName())); err != nil {
+		t.Fatalf("real smoke test on extracted binary: %v", err)
+	}
+}
+
+func TestEnsureExecutable(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("unix exec bits")
+	}
+	p := filepath.Join(t.TempDir(), "binary")
+	if err := os.WriteFile(p, []byte("#!/bin/sh\nexit 0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := ensureExecutable(p); err != nil {
+		t.Fatal(err)
+	}
+	fi, err := os.Stat(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fi.Mode().Perm()&0o111 == 0 {
+		t.Fatalf("ensureExecutable left no exec bits: %v", fi.Mode().Perm())
+	}
+	// Idempotent: a second call must not change anything.
+	if err := ensureExecutable(p); err != nil {
+		t.Fatal(err)
 	}
 }
 

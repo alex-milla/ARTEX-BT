@@ -435,7 +435,29 @@ func defaultDownloadUpdateFile(ctx context.Context, rawURL, dest, token string) 
 	return nil
 }
 
+// ensureExecutable makes a freshly extracted file runnable on unix. Zip entries
+// carry no reliable unix mode: extractReleaseZip writes files as 0644, so a
+// binary or shell script would fail with "permission denied" at fork/exec time.
+// Only add the execute bits; never remove read/write bits (an operator may have
+// tightened them). Windows has no exec-bit semantics, so it is a no-op there.
+func ensureExecutable(path string) error {
+	if runtime.GOOS == "windows" {
+		return nil
+	}
+	fi, err := os.Stat(path)
+	if err != nil {
+		return err
+	}
+	if fi.Mode()&0o111 != 0 {
+		return nil
+	}
+	return os.Chmod(path, fi.Mode().Perm()|0o755)
+}
+
 func defaultUpdateSmokeTest(path string) error {
+	if err := ensureExecutable(path); err != nil {
+		return fmt.Errorf("new binary smoke test failed: %v", err)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, path, "-h").CombinedOutput()
