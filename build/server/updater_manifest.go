@@ -309,6 +309,16 @@ func extractReleaseZip(zipPath, destRoot string) error {
 		if filepath.IsAbs(clean) || filepath.VolumeName(clean) != "" {
 			return fmt.Errorf("archive entry %q is absolute", f.Name)
 		}
+		// Directory entries in a standard zip end with "/" (e.g.
+		// "artex-x/skills/"). Splitting that produces a trailing "" segment,
+		// which the zip-slip loop below would reject as "escapes the
+		// destination". Strip the trailing slash first: directory entries are
+		// handled by f.FileInfo().IsDir() below, and file entries get their
+		// parent directories created by MkdirAll.
+		clean = strings.TrimSuffix(clean, "/")
+		if clean == "" {
+			continue // a bare "/" entry is harmless once normalised away
+		}
 		segs := strings.Split(clean, "/")
 		for _, seg := range segs {
 			if seg == "" || seg == "." || seg == ".." {

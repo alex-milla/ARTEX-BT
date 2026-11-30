@@ -140,6 +140,47 @@ func TestExtractReleaseZipRefusesZipSlip(t *testing.T) {
 	}
 }
 
+func TestExtractReleaseZipAcceptsDirectoryEntries(t *testing.T) {
+	// zip -r, Compress-Archive and GitHub zipballs all include explicit
+	// directory entries ending in "/". The zip-slip check must not mistake the
+	// trailing empty path segment for an escape (v0.0.7-BT failed here).
+	path := filepath.Join(t.TempDir(), "release.zip")
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zw := zip.NewWriter(f)
+	for _, name := range []string{"artex-0.0.8-BT-linux-amd64/", "artex-0.0.8-BT-linux-amd64/skills/", "artex-0.0.8-BT-linux-amd64/VERSION"} {
+		w, err := zw.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.HasSuffix(name, "/") {
+			if _, err := w.Write([]byte("0.0.8-BT\n")); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	dest := t.TempDir()
+	if err := extractReleaseZip(path, dest); err != nil {
+		t.Fatalf("directory entries must be accepted: %v", err)
+	}
+	root, err := findReleaseRoot(dest)
+	if err != nil || root != filepath.Join(dest, "artex-0.0.8-BT-linux-amd64") {
+		t.Fatalf("findReleaseRoot = %q, %v", root, err)
+	}
+	if data, err := os.ReadFile(filepath.Join(root, "VERSION")); err != nil || string(data) != "0.0.8-BT\n" {
+		t.Fatalf("VERSION = %q, %v", data, err)
+	}
+}
+
 func TestVerifyReleaseChecksum(t *testing.T) {
 	dir := t.TempDir()
 	asset := filepath.Join(dir, "artex-1.2.3-linux-amd64.zip")

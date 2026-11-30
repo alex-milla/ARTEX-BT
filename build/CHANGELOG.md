@@ -2,6 +2,21 @@
 
 All notable changes to this project are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.0.8-BT] - 2026-11-30
+
+### Fixed
+
+- **Update install failed with `archive entry ".../skills/" escapes the destination`**:
+  `extractReleaseZip` split archive names on `/` and rejected the trailing empty
+  segment produced by standard directory entries (those ending in `/`). It now
+  trims that trailing slash before the zip-slip check; directory entries are
+  still created explicitly and symlinks/traversal remain rejected. Added a test
+  with real directory entries (`updater_manifest_test.go`).
+- Release ZIPs are now built **without standalone directory entries**, so an
+  older server binary (including `v0.0.7-BT`) can install `v0.0.8-BT` from
+  **System Update → Install Update** without manual console access. File
+  parent directories are created from the file paths during extraction.
+
 ## [0.0.7-BT] - 2026-11-30
 
 ### Added
