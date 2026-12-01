@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io/fs"
+	"log"
 	"path"
 	"regexp"
 	"sort"
@@ -47,6 +48,67 @@ CREATE TABLE IF NOT EXISTS schema_migrations (
 `
 
 var migrationNameRE = regexp.MustCompile(`^([0-9]{4})_[a-z0-9_]+\.sql$`)
+
+// legacyMigrationRenames maps a migration file name that an earlier build of this
+// fork published under a lower number to the name that file carries now.
+//
+// The reports migration shipped as 0018_reports.sql. Upstream then added its own
+// 0018..0026, so the file had to move to 0027_reports.sql to keep the numbering a
+// single, contiguous sequence. An install created before the renumbering still
+// records version 18 under the old name; renaming that row is lossless because the
+// file content (and therefore its checksum) is unchanged.
+var legacyMigrationRenames = map[string]string{
+	"0018_reports.sql": "0027_reports.sql",
+}
+
+// appliedRow is one recorded migration in schema_migrations.
+type appliedRow struct{ name, checksum string }
+
+// reconcileLegacyMigrations moves rows recorded under a legacy name to the version
+// their file carries now. It reports whether it changed anything, which lets
+// applyMigrations skip the out-of-order refusal for the backlog the rename exposes.
+func reconcileLegacyMigrations(ctx context.Context, conn *sql.Conn, byName map[string]migration, applied map[int]appliedRow, appliedVersions []int) (map[int]appliedRow, []int, bool, error) {
+	changed := false
+	for oldName, newName := range legacyMigrationRenames {
+		target, ok := byName[newName]
+		if !ok {
+			continue // this build does not ship the renamed file
+		}
+		oldVersion := -1
+		for v, r := range applied {
+			if r.name == oldName {
+				oldVersion = v
+				break
+			}
+		}
+		if oldVersion < 0 || oldVersion == target.version {
+			continue
+		}
+		if _, taken := applied[target.version]; taken {
+			return nil, nil, false, fmt.Errorf("migration %s (recorded as %04d) cannot be renumbered to %04d: %s is already applied", oldName, oldVersion, target.version, target.name)
+		}
+		res, err := conn.ExecContext(ctx,
+			`UPDATE schema_migrations SET version = $1, name = $2, checksum = $3 WHERE version = $4 AND name = $5`,
+			target.version, target.name, target.checksum, oldVersion, oldName)
+		if err != nil {
+			return nil, nil, false, fmt.Errorf("renumber migration %s to %04d (%s): %w", oldName, target.version, target.name, err)
+		}
+		if n, err := res.RowsAffected(); err == nil && n != 1 {
+			return nil, nil, false, fmt.Errorf("renumber migration %s to %04d (%s): %d rows updated, want 1", oldName, target.version, target.name, n)
+		}
+		delete(applied, oldVersion)
+		applied[target.version] = appliedRow{name: target.name, checksum: target.checksum}
+		for i, v := range appliedVersions {
+			if v == oldVersion {
+				appliedVersions[i] = target.version
+			}
+		}
+		sort.Ints(appliedVersions)
+		log.Printf("[db] renumbered applied migration %s (%04d) to %s (%04d): upstream reserved the old number", oldName, oldVersion, target.name, target.version)
+		changed = true
+	}
+	return applied, appliedVersions, changed, nil
+}
 
 type migration struct {
 	version  int
@@ -111,7 +173,6 @@ func applyMigrations(ctx context.Context, conn *sql.Conn, fsys fs.FS) error {
 		return fmt.Errorf("create schema_migrations: %w", err)
 	}
 
-	type appliedRow struct{ name, checksum string }
 	applied := map[int]appliedRow{}
 	rows, err := conn.QueryContext(ctx, `SELECT version, COALESCE(name,''), COALESCE(checksum,'') FROM schema_migrations ORDER BY version`)
 	if err != nil {
@@ -136,9 +197,21 @@ func applyMigrations(ctx context.Context, conn *sql.Conn, fsys fs.FS) error {
 	}
 
 	byVersion := map[int]migration{}
+	byName := map[string]migration{}
 	for _, m := range migrations {
 		byVersion[m.version] = m
+		byName[m.name] = m
 	}
+
+	// Renumber the rows an earlier build of this fork wrote under a version an
+	// upstream migration now needs (see legacyMigrationRenames). This must run
+	// before the fail-closed checks below, which would otherwise reject the row
+	// as "database records file X but this binary has Y".
+	applied, appliedVersions, renumbered, err := reconcileLegacyMigrations(ctx, conn, byName, applied, appliedVersions)
+	if err != nil {
+		return err
+	}
+
 	for _, v := range appliedVersions {
 		r := applied[v]
 		m, ok := byVersion[v]
@@ -154,8 +227,11 @@ func applyMigrations(ctx context.Context, conn *sql.Conn, fsys fs.FS) error {
 	}
 
 	// A pending version below the newest applied one would run out of order on
-	// this database: refuse it before writing anything.
-	if len(appliedVersions) > 0 {
+	// this database: refuse it before writing anything. A renumbered install is
+	// the one exception: its highest row was moved forward by the rename above, so
+	// the migrations that now sit below it are pending only because of that move,
+	// and they are applied in ascending order like any other backlog.
+	if len(appliedVersions) > 0 && !renumbered {
 		maxVersion := appliedVersions[len(appliedVersions)-1]
 		for _, m := range migrations {
 			if _, done := applied[m.version]; !done && m.version < maxVersion {

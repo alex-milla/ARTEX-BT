@@ -123,7 +123,7 @@ func readApplied(t *testing.T, d *DB) []appliedMigration {
 // embedded migration is recorded with the SHA-256 of its file.
 func assertEmbeddedApplied(t *testing.T, d *DB) []appliedMigration {
 	t.Helper()
-	for _, table := range []string{"llm_records", "llm_usage", "llm_context", "traffic_tamper_hooks", "traffic_tamper_hook_versions", "chat_bridges", "chat_bridge_chats"} {
+	for _, table := range []string{"llm_records", "llm_usage", "llm_context", "traffic_tamper_hooks", "traffic_tamper_hook_versions", "chat_bridges", "chat_bridge_chats", "chat_bridge_approvals", "planner_progress"} {
 		var exists bool
 		if err := d.QueryRow(`SELECT to_regclass($1) IS NOT NULL`, table).Scan(&exists); err != nil {
 			t.Fatal(err)
@@ -133,28 +133,41 @@ func assertEmbeddedApplied(t *testing.T, d *DB) []appliedMigration {
 		}
 	}
 	applied := readApplied(t, d)
-	// Derive the expected list from the embedded migrations instead of hardcoding
-	// versions: adding a migration must not break this assertion, while a missing
-	// or re-applied row must still fail it.
 	want, err := loadMigrations(migrationsFS())
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(applied) != len(want) {
-		t.Fatalf("schema_migrations = %+v, want %d embedded migrations", applied, len(want))
+		t.Fatalf("schema_migrations = %+v, want the %d embedded migrations", applied, len(want))
 	}
 	for i, w := range want {
-		content, err := fs.ReadFile(migrationsFS(), w.name)
-		if err != nil {
-			t.Fatal(err)
-		}
-		sum := sha256.Sum256(content)
 		got := applied[i]
-		if got.version != w.version || got.name != w.name || got.checksum != hex.EncodeToString(sum[:]) {
-			t.Errorf("schema_migrations row %d = %+v, want version %d name %s checksum %x", i, got, w.version, w.name, sum)
+		if got.version != w.version || got.name != w.name || got.checksum != w.checksum {
+			t.Errorf("schema_migrations row %d = %+v, want version %d name %s checksum %s", i, got, w.version, w.name, w.checksum)
 		}
 	}
 	return applied
+}
+
+// The embedded migrations are numbered 1..N with no gap. Open applies them in
+// version order, so a missing number is a migration left out of the tree.
+func TestEmbeddedMigrationsContiguous(t *testing.T) {
+	ms, err := loadMigrations(migrationsFS())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ms) == 0 {
+		t.Fatal("no embedded migrations")
+	}
+	versions := make([]int, len(ms))
+	for i, m := range ms {
+		versions[i] = m.version
+	}
+	for i, m := range ms {
+		if m.version != i+1 {
+			t.Fatalf("embedded migration versions %v are not contiguous: %s is at position %d, want version %d", versions, m.name, i+1, i+1)
+		}
+	}
 }
 
 // assertReopenIsNoop opens dsn again and checks that no migration row was added
@@ -505,6 +518,81 @@ func TestLessonWithdrawnMigrationKeepsExistingEvidence(t *testing.T) {
 	for i := range before {
 		if !after[i].appliedAt.Equal(before[i].appliedAt) || after[i].checksum != before[i].checksum {
 			t.Errorf("second Open changed migration %04d: before %+v, after %+v", before[i].version, before[i], after[i])
+		}
+	}
+}
+
+// An install created before upstream reserved 0018..0026 records the reports
+// migration as 0018_reports.sql. Open must renumber that row to 0027_reports.sql
+// and apply the backlog the rename exposes, instead of refusing the database.
+func TestRenumberedReportsMigrationUpgradesLegacyInstall(t *testing.T) {
+	dsn := scratchDSN(t, "renumbered")
+	reportsSQL, err := fs.ReadFile(migrationsFS(), "0027_reports.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The old layout: only the LLM records migrations plus reports as 0018.
+	legacy := withEmbedded(t, fstest.MapFS{"0018_reports.sql": {Data: reportsSQL}})
+	d, err := openWithMigrations(dsn, legacy)
+	if err != nil {
+		t.Fatalf("legacy Open: %v", err)
+	}
+	before := readApplied(t, d)
+	d.Close()
+	if len(before) != 3 || before[2].version != 18 || before[2].name != "0018_reports.sql" {
+		t.Fatalf("legacy schema_migrations = %+v, want versions 1, 2 and 18_reports", before)
+	}
+
+	// The new layout: upstream 0018..0026 plus the renumbered reports migration.
+	d, err = Open(dsn)
+	if err != nil {
+		t.Fatalf("Open after renumbering: %v", err)
+	}
+	applied := assertEmbeddedApplied(t, d)
+	if applied[0].version != 1 || applied[1].version != 2 {
+		t.Fatalf("early migrations changed: %+v", applied[:2])
+	}
+	var reportsRow *appliedMigration
+	for i := range applied {
+		if applied[i].name == "0027_reports.sql" {
+			reportsRow = &applied[i]
+		}
+		if applied[i].name == "0018_reports.sql" {
+			t.Errorf("legacy row 0018_reports.sql survived the upgrade")
+		}
+	}
+	if reportsRow == nil {
+		t.Fatalf("0027_reports.sql missing from schema_migrations: %+v", applied)
+	}
+	if reportsRow.version != 27 {
+		t.Errorf("reports migration version = %d, want 27", reportsRow.version)
+	}
+	if !reportsRow.appliedAt.Equal(before[2].appliedAt) {
+		t.Errorf("renumbering changed applied_at: %v -> %v", before[2].appliedAt, reportsRow.appliedAt)
+	}
+	// The reports table still exists with its rows: the rename never re-runs DDL.
+	var exists bool
+	if err := d.QueryRow(`SELECT to_regclass('reports') IS NOT NULL`).Scan(&exists); err != nil {
+		t.Fatal(err)
+	}
+	if !exists {
+		t.Error("reports table missing after the renumbered upgrade")
+	}
+	d.Close()
+
+	// A second start is a no-op: the row is already where it belongs.
+	d, err = Open(dsn)
+	if err != nil {
+		t.Fatalf("second Open after renumbering: %v", err)
+	}
+	defer d.Close()
+	again := readApplied(t, d)
+	if len(again) != len(applied) {
+		t.Fatalf("reopen changed schema_migrations: %+v -> %+v", applied, again)
+	}
+	for i := range applied {
+		if again[i].version != applied[i].version || again[i].name != applied[i].name {
+			t.Errorf("reopen changed migration %d: %+v -> %+v", applied[i].version, applied[i], again[i])
 		}
 	}
 }

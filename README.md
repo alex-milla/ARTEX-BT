@@ -84,8 +84,14 @@ procedure and API reference.
 The console ships with English (source) and Simplified Chinese. Missing keys
 fall back to English. See [`build/web/src/i18n/README.md`](build/web/src/i18n/README.md).
 
+## Fork-specific behaviour
+
+A few defaults differ from upstream on purpose (sandbox mode, private LLM
+endpoints, isolation startup, migration numbering). See
+[`build/docs/fork-notes.md`](build/docs/fork-notes.md).
+
 ## Releases
 
 Tagged releases (`v*`) publish cross-platform archives and `SHA256SUMS`. Current
-release: `v0.0.10-BT`. Tokens and private keys are never included in the source
+release: `v0.0.11-BT`. Tokens and private keys are never included in the source
 tree or release archives.

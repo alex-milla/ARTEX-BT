@@ -46,6 +46,14 @@ func TestMain(m *testing.M) {
 	if os.Getenv("ARTEX_SEAL_TEST_HELPER") != "1" {
 		os.Setenv("ARTEX_SECRET_KEY", "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=")
 	}
+	// Upstream's SSRF suites assert the strict public-only model policy (a private
+	// host is refused unless it is listed in ARTEX_LLM_PRIVATE_ENDPOINTS). This fork
+	// defaults to ARTEX_LLM_PRIVATE_POLICY=allow so self-hosted LLM profiles keep
+	// working; pin strict here so those assertions still describe the strict policy.
+	// llm_private_policy_test.go clears it again to cover the fork default.
+	if os.Getenv(LLMPrivatePolicyEnv) == "" {
+		os.Setenv(LLMPrivatePolicyEnv, "strict")
+	}
 	dsn, _, err := db.DSN()
 	if err != nil {
 		os.Exit(run())
