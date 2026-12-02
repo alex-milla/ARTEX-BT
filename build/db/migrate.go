@@ -1,6 +1,7 @@
 package db
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -115,6 +116,52 @@ type migration struct {
 	name     string // file name, e.g. 0001_llm_records.sql
 	sql      string
 	checksum string // hex SHA-256 of the file content
+	// accepted are the checksums a database row may carry for this file: the
+	// content's own hash first, then the hash of the same text with LF and with
+	// CRLF line endings (see checksumVariants).
+	accepted []string
+}
+
+// acceptsChecksum reports whether stored is a recorded checksum of this migration.
+func (m migration) acceptsChecksum(stored string) bool {
+	for _, c := range m.accepted {
+		if c == stored {
+			return true
+		}
+	}
+	return false
+}
+
+// checksumVariants returns the hex SHA-256 of content and of the same text with
+// LF and with CRLF line endings, deduplicated.
+//
+// A migration file checked out on Windows with core.autocrlf embeds CRLF bytes;
+// the same file built on Linux embeds LF. Both describe the same migration, and a
+// database migrated by one build must not refuse to start on the other with
+// "checksum changed since it was applied". A real edit to the file still hashes
+// differently in every variant, so the guard keeps its meaning.
+func checksumVariants(content []byte) []string {
+	out := []string{sha256Hex(content)}
+	add := func(b []byte) {
+		sum := sha256Hex(b)
+		for _, have := range out {
+			if have == sum {
+				return
+			}
+		}
+		out = append(out, sum)
+	}
+	lf := bytes.ReplaceAll(content, []byte("\r\n"), []byte("\n"))
+	add(lf)
+	// The same text with the other line ending; add dedupes when it is already one
+	// of the variants above.
+	add(bytes.ReplaceAll(lf, []byte("\n"), []byte("\r\n")))
+	return out
+}
+
+func sha256Hex(content []byte) string {
+	sum := sha256.Sum256(content)
+	return hex.EncodeToString(sum[:])
 }
 
 // loadMigrations reads every *.sql file at the root of fsys, sorted by version.
@@ -148,7 +195,10 @@ func loadMigrations(fsys fs.FS) ([]migration, error) {
 			return nil, fmt.Errorf("read migration %s: %w", e.Name(), err)
 		}
 		sum := sha256.Sum256(content)
-		out = append(out, migration{version: version, name: e.Name(), sql: string(content), checksum: hex.EncodeToString(sum[:])})
+		out = append(out, migration{
+			version: version, name: e.Name(), sql: string(content),
+			checksum: hex.EncodeToString(sum[:]), accepted: checksumVariants(content),
+		})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].version < out[j].version })
 	return out, nil
@@ -221,7 +271,7 @@ func applyMigrations(ctx context.Context, conn *sql.Conn, fsys fs.FS) error {
 		if r.name != m.name {
 			return fmt.Errorf("migration %04d: database records file %s but this binary has %s", v, r.name, m.name)
 		}
-		if r.checksum != m.checksum {
+		if !m.acceptsChecksum(r.checksum) {
 			return fmt.Errorf("migration %04d (%s): checksum changed since it was applied (database %s, file %s); published migrations must not be edited", v, m.name, r.checksum, m.checksum)
 		}
 	}

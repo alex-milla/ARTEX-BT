@@ -45,12 +45,25 @@ redirect, proxy and dial-time checks are unchanged.
 
 ## Isolation self-test: `ARTEX_STRICT_ISOLATION`
 
-Upstream stops the server whenever the isolation self-test fails. Where the host
-cannot isolate agents at all (a non-root systemd unit, Windows, macOS) the fork
-keeps its historical behaviour: the server starts in the degraded mode with the
-loud banner and the `degraded` status in `GET /api/health`. The start is fatal
-when isolation is expected to work (Linux with the privilege drop) or when
-`ARTEX_STRICT_ISOLATION=1` is set.
+Upstream stops the server whenever the isolation self-test fails. That is
+fail-closed and correct inside the Docker image (which creates `/.dockerenv`), so
+the fork keeps it there. A **standalone** install (systemd, LXC, Windows, macOS)
+starts in the degraded mode with the loud banner and the `degraded` status in
+`GET /api/health` instead: `0.0.11-BT` inherited the fail-closed start and a
+permission mistake then put the service in a permanent restart loop
+(`cannot execute: Permission denied`). Set `ARTEX_STRICT_ISOLATION=1` to ask for a
+fatal start anywhere; `ARTEX_ALLOW_UNISOLATED=1` remains the explicit opt-out.
+
+## Key directory: `<install dir>/keys`
+
+`ARTEX_JWT_KEY_DIR` still wins. Left unset, `jwt.key` and `secret.key` live in
+`<install dir>/keys` (mode `0700`) instead of `<install dir>` itself. Releases up
+to `0.0.11-BT` used the install directory, and the startup lock-down then set it to
+`0700`: the agent executor (uid `10001`) could no longer traverse it, so the next
+start failed the isolation self-test in a loop. Both key files of an existing
+install are adopted automatically on the first start (`server.LockDownKeyDir`,
+`auth.loadOrCreateJWTKey`, `db.loadSecretKey`) and `EnsureExecutorTraversal`
+restores the `+x` bits of an install directory that already lost them.
 
 ## Migrations: reports moved to `0027`
 
@@ -60,6 +73,11 @@ single contiguous sequence. On startup `applyMigrations` renumbers the stored
 `0018_reports.sql` row of an existing install to `0027_reports.sql` (same file,
 same checksum) and then applies the upstream backlog `0018`..`0026`. An install
 created by `0.0.2-BT`..`0.0.10-BT` upgrades without manual database work.
+
+The recorded checksum is compared against the file with both LF and CRLF line
+endings, so a release built from a Windows checkout (CRLF embedded) and one built
+on Linux (LF) accept each other's database. A real edit still differs in every
+variant and is refused.
 
 ## Localisation
 

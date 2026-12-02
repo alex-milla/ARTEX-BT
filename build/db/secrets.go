@@ -316,6 +316,52 @@ func (d *DB) InitSecrets(keyDir string) error {
 	})
 }
 
+// adoptLegacySecretKey copies secret.key from the install directory into keyDir
+// when keyDir (named "keys") has none. Releases up to 0.0.11-BT kept jwt.key and
+// secret.key in the install directory itself; moving the secret key is what lets
+// KeyDir() own a subdirectory without asking the operator to move files, and it
+// keeps every value the old key encrypted readable. The key is validated first,
+// written 0600 and never overwrites an existing one; if the old file cannot be
+// removed the copy is still used.
+func adoptLegacySecretKey(keyDir, dst string) error {
+	if filepath.Base(keyDir) != "keys" {
+		return nil
+	}
+	src := filepath.Join(filepath.Dir(keyDir), secretKeyFile)
+	data, err := os.ReadFile(src)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("read legacy secret key %s: %w", src, err)
+	}
+	if _, err := parseSecretKey(string(data)); err != nil {
+		return fmt.Errorf("legacy secret key %s %w", src, err)
+	}
+	if err := os.MkdirAll(keyDir, 0o700); err != nil {
+		return fmt.Errorf("create secret key dir: %w", err)
+	}
+	f, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return fmt.Errorf("write secret key: %w", err)
+	}
+	if _, err := f.WriteString(string(data)); err != nil {
+		f.Close()
+		_ = os.Remove(dst)
+		return fmt.Errorf("write secret key: %w", err)
+	}
+	if err := f.Close(); err != nil {
+		_ = os.Remove(dst)
+		return fmt.Errorf("write secret key: %w", err)
+	}
+	if err := os.Remove(src); err != nil {
+		slog.Warn("[secrets] secret key copied to the key dir but the old file could not be removed", "old", src, "err", err)
+	} else {
+		slog.Info("[secrets] secret key adopted from the install directory", "from", src, "to", dst)
+	}
+	return nil
+}
+
 func loadSecretKey(ctx context.Context, conn *sql.Conn, keyDir string) ([]byte, error) {
 	if v := strings.TrimSpace(os.Getenv(secretKeyEnv)); v != "" {
 		k, err := parseSecretKey(v)
@@ -325,6 +371,21 @@ func loadSecretKey(ctx context.Context, conn *sql.Conn, keyDir string) ([]byte, 
 		return k, nil
 	}
 	path := filepath.Join(keyDir, secretKeyFile)
+	if data, err := os.ReadFile(path); err == nil {
+		k, err := parseSecretKey(string(data))
+		if err != nil {
+			return nil, fmt.Errorf("secret key %s %w", path, err)
+		}
+		return k, nil
+	} else if !os.IsNotExist(err) {
+		return nil, fmt.Errorf("read secret key: %w", err)
+	}
+	// The key dir is <install dir>/keys since 0.0.12-BT (before, <install dir>
+	// itself). Adopt a key an earlier release left beside it instead of generating
+	// a new one over data that key already encrypted.
+	if err := adoptLegacySecretKey(keyDir, path); err != nil {
+		return nil, err
+	}
 	if data, err := os.ReadFile(path); err == nil {
 		k, err := parseSecretKey(string(data))
 		if err != nil {

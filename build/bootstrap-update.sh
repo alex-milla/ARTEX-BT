@@ -155,6 +155,21 @@ mv -f VERSION.new VERSION
 mv -f "$NEWBIN" ./artex
 ok "installed $TAG"
 
+# --- keys live in ./keys since 0.0.12-BT -------------------------------------
+# Before, the key directory was the install directory itself and the startup
+# lock-down made it 0700, which left the agent executor (uid 10001) unable to
+# traverse it and exec ./artex in the isolation self-test. Adopt the keys of an
+# older install and make sure the install directory stays traversable.
+mkdir -p keys && chmod 0700 keys
+for f in jwt.key secret.key; do
+  if [ -f "./$f" ] && [ ! -f "keys/$f" ]; then
+    mv -f "./$f" "keys/$f" && ok "key $f moved to ./keys"
+  fi
+done
+chmod -R go-rwx keys 2>/dev/null || true
+chmod 0755 ./artex 2>/dev/null || true
+chmod o+rx . 2>/dev/null || true
+
 # --- remember the repo so the GUI autodetects it ----------------------------
 if [ ! -d .git ]; then
   git init -q

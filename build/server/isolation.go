@@ -80,10 +80,15 @@ type IsolationTargets struct {
 	DSN string
 }
 
-// EnforceIsolation decides the start from the self-test result. Startup is
-// fail-closed on every platform and privilege mode: a failed self-test stops
-// the server unless ARTEX_ALLOW_UNISOLATED=1 (or -dev-insecure-no-isolation)
-// is explicitly set.
+// EnforceIsolation decides the start from the self-test result.
+//
+// A failed self-test stops the start only where isolation is the host's contract:
+// a managed container image (Docker, / .dockerenv), or any host with
+// ARTEX_STRICT_ISOLATION=1. A standalone install on a host that could isolate
+// (Linux root under systemd or an LXC) starts degraded with the loud banner
+// instead: a permission mistake in an update must never put the service in a
+// restart loop, which is exactly what happened when 0.0.11-BT moved to upstream's
+// fail-closed start. ARTEX_ALLOW_UNISOLATED=1 remains the explicit opt-out.
 func EnforceIsolation(goos string, p ExecPrivilege, selfTest error, allowUnisolated bool) (IsolationStatus, error) {
 	if selfTest == nil {
 		log.Printf("[isolation] self-test passed: agent processes and file tools run as the executor and cannot reach the server's secrets")
@@ -93,20 +98,31 @@ func EnforceIsolation(goos string, p ExecPrivilege, selfTest error, allowUnisola
 		return IsolationStatus{Mode: IsolationIsolated}, nil
 	}
 	if !allowUnisolated {
-		// Broken isolation on a host that was supposed to isolate agents stops the
-		// start. On a host that cannot isolate (a non-root systemd unit, Windows,
-		// macOS) the failure is the expected "no privilege drop here" outcome, which
-		// this fork keeps as a loud degraded start, as it has always been: refusing
-		// it would brick every standalone install after an update. ARTEX_STRICT_ISOLATION=1
-		// makes that start fatal too.
-		if isolationRequired(goos, p) || StrictIsolationFromEnv() {
-			return IsolationStatus{}, fmt.Errorf("agent isolation self-test failed: %v. Startup is fail-closed: fix the isolation error above, or set %s=1 (or pass -%s) for explicit development-only opt-out", selfTest, AllowUnisolatedEnv, DevNoIsolationFlag)
+		if failClosedIsolation(goos, p) {
+			return IsolationStatus{}, fmt.Errorf("agent isolation self-test failed: %v. Startup is fail-closed here (%s=1 is set or this is a managed container image): fix the isolation error above, or set %s=1 (or pass -%s) for explicit development-only opt-out", selfTest, StrictIsolationEnv, AllowUnisolatedEnv, DevNoIsolationFlag)
 		}
-		logDegradedBanner(selfTest, false)
+		logDegradedBanner(selfTest, false, isolationRequired(goos, p))
 		return IsolationStatus{Mode: IsolationDegraded, Reason: selfTest.Error()}, nil
 	}
-	logDegradedBanner(selfTest, isolationRequired(goos, p))
+	logDegradedBanner(selfTest, true, isolationRequired(goos, p))
 	return IsolationStatus{Mode: IsolationDegraded, Reason: selfTest.Error()}, nil
+}
+
+// managedContainer reports whether this process runs in a managed container image
+// (Docker creates /.dockerenv). A var so tests can describe both kinds of host.
+var managedContainer = func() bool {
+	_, err := os.Stat("/.dockerenv")
+	return err == nil
+}
+
+// failClosedIsolation reports whether a failed self-test must stop the start: a
+// managed container image, where the image is expected to isolate agents, or any
+// host when ARTEX_STRICT_ISOLATION=1 asks for upstream behaviour.
+func failClosedIsolation(goos string, p ExecPrivilege) bool {
+	if StrictIsolationFromEnv() {
+		return true
+	}
+	return isolationRequired(goos, p) && managedContainer()
 }
 
 // isolationRequired reports whether the host can isolate agents, so that a failed
@@ -115,13 +131,21 @@ func isolationRequired(goos string, p ExecPrivilege) bool {
 	return goos == "linux" && p.Enabled
 }
 
-// degradedBanner is the warning a degraded start logs when ARTEX_ALLOW_UNISOLATED=1
-// (or -dev-insecure-no-isolation) explicitly overrides fail-closed startup.
-func degradedBanner(cause error, canIsolate bool) []string {
+// degradedBanner is the warning a degraded start logs. escaped reports whether
+// ARTEX_ALLOW_UNISOLATED=1 (or -dev-insecure-no-isolation) was set explicitly;
+// canIsolate reports whether the host could isolate agents at all.
+func degradedBanner(cause error, escaped, canIsolate bool) []string {
 	bar := strings.Repeat("!", 78)
-	why := "!! " + AllowUnisolatedEnv + "=1 is set (host cannot isolate agents without Linux root + -exec-uid). DEVELOPMENT ONLY."
-	if canIsolate {
+	var why string
+	switch {
+	case escaped && canIsolate:
 		why = "!! " + AllowUnisolatedEnv + "=1 / -" + DevNoIsolationFlag + " is set. DEVELOPMENT ONLY."
+	case escaped:
+		why = "!! " + AllowUnisolatedEnv + "=1 is set (host cannot isolate agents without Linux root + -exec-uid). DEVELOPMENT ONLY."
+	case canIsolate:
+		why = "!! A standalone start keeps running: " + StrictIsolationEnv + "=1 is not set, so a broken isolation check cannot put the service in a restart loop. Set " + StrictIsolationEnv + "=1 for a fail-closed start."
+	default:
+		why = "!! This host cannot isolate agents without Linux root + -exec-uid."
 	}
 	lines := []string{bar, "!! AGENT ISOLATION IS DEGRADED."}
 	lines = append(lines, strings.Split(why, "\n")...)
@@ -135,8 +159,8 @@ func degradedBanner(cause error, canIsolate bool) []string {
 	)
 }
 
-func logDegradedBanner(cause error, escaped bool) {
-	for _, line := range degradedBanner(cause, escaped) {
+func logDegradedBanner(cause error, escaped, canIsolate bool) {
+	for _, line := range degradedBanner(cause, escaped, canIsolate) {
 		log.Print("[isolation] " + line)
 	}
 }

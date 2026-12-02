@@ -2,6 +2,43 @@
 
 All notable changes to this project are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.0.12-BT] - 2026-12-02
+
+Hotfix release: `0.0.11-BT` could put a standalone install into a permanent
+restart loop right after the update. The service never started, so no data was
+touched; the database and `data/` were intact.
+
+### Fixed
+
+- **`0.0.11-BT` restart loop: the key directory was the install directory.**
+  Without `ARTEX_JWT_KEY_DIR`, `config.KeyDir()` returned the directory that
+  holds the `artex` binary. The upstream startup lock-down added in `0.7.1`
+  (`LockDownKeyDir`) then set that directory to `0700`, so the agent executor
+  (uid `10001`) could not traverse it, the isolation self-test failed to exec
+  the binary (`cannot execute: Permission denied`) and the process exited with
+  code 1 every minute. `KeyDir()` now defaults to `<install dir>/keys` and an
+  existing `jwt.key` / `secret.key` is adopted from the install directory on the
+  first start (sessions and every encrypted secret stay valid). `keys/` alone is
+  locked to `0700`; the install directory keeps its traversal bits, and
+  `EnsureExecutorTraversal` restores them on an installation that already lost
+  them.
+- **A failed isolation self-test no longer stops a standalone install.** In a
+  managed container image (Docker) the start stays fail-closed, as upstream
+  ships it; systemd/LXC/Windows/macOS starts degraded with the loud banner and
+  the `/api/health` status instead of entering a restart loop.
+  `ARTEX_STRICT_ISOLATION=1` asks for the fatal behaviour anywhere.
+- **Migration checksums accept both line endings.** A migration file checked out
+  on Windows embeds CRLF bytes, the same file on Linux embeds LF; the recorded
+  SHA-256 now matches either variant, so a release built on one host cannot
+  refuse to start on a database migrated by the other. A real edit is still
+  refused.
+- **Tool seeding sanitises jsonb.** `SeedTool` and the tool write paths strip the
+  `\u0000` escape PostgreSQL's `jsonb` rejects (`SQLSTATE 22P05`), the same
+  protection `record_fact` writes already had, so a schema carrying a NUL byte
+  can no longer fail the boot-time tool seed.
+- `bootstrap-update.sh` creates `./keys`, moves a legacy `jwt.key`/`secret.key`
+  into it and keeps the install directory traversable.
+
 ## [0.0.11-BT] - 2026-12-02
 
 Integration of upstream `BaaRai/ARTEX` `main` (222 commits, through `0.7.1` plus

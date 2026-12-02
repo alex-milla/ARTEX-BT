@@ -212,6 +212,14 @@ func run() int {
 		slog.Error("[config] install bash shim failed", "err", err)
 		return 1
 	}
+	// Releases up to 0.0.11-BT used the install directory as the key directory and
+	// the startup lock-down chmod'ed it to 0700. The isolation self-test then could
+	// not exec this binary as the executor ("cannot execute: Permission denied")
+	// and the start failed in a restart loop. KeyDir() now owns <install>/keys;
+	// this only repairs an installation that already lost the bit.
+	if err := server.EnsureExecutorTraversal(priv); err != nil {
+		slog.Warn("[config] the install directory could not be made traversable for the executor", "err", err)
+	}
 	// Tighten an existing key directory before running the isolation self-test:
 	// a host bind mount (typically 0755) masks the image's 0700.
 	keyLockErr := errors.Join(server.LockDownKeyDir(keyDir), server.LockDownCAKey(*dataDir))

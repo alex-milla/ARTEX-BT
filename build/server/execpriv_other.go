@@ -46,5 +46,8 @@ func InstallBashShim(p ExecPrivilege) error {
 	return nil
 }
 
+// EnsureExecutorTraversal does nothing: no executor identity exists here.
+func EnsureExecutorTraversal(p ExecPrivilege) error { return nil }
+
 // RunExecShimIfRequested does nothing: no shim is ever installed on this platform.
 func RunExecShimIfRequested(argv []string) {}

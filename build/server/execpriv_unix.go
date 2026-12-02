@@ -684,6 +684,47 @@ func InstallBashShim(p ExecPrivilege) error {
 	return os.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 }
 
+// EnsureExecutorTraversal restores the "+x for group and others" bit on the
+// directory that holds the running binary when the privilege drop is on.
+//
+// The isolation self-test starts the Bash shim as the executor (uid 10001) and
+// that shim execs this binary, so every path component to it must be traversable
+// by the executor. Releases up to 0.0.11-BT kept the key directory at the install
+// directory itself and LockDownKeyDir chmod'ed it to 0700, which locked the
+// executor out and made the next start fail the self-test with
+// "cannot execute: Permission denied". KeyDir() now owns <install dir>/keys, so
+// the lock-down no longer touches the install directory; this only repairs an
+// installation that already lost the bit. It never removes a permission bit.
+func EnsureExecutorTraversal(p ExecPrivilege) error {
+	if !p.Enabled {
+		return nil
+	}
+	self, err := os.Executable()
+	if err != nil {
+		return fmt.Errorf("locate the server binary: %w", err)
+	}
+	if self, err = filepath.EvalSymlinks(self); err != nil {
+		return fmt.Errorf("resolve the server binary: %w", err)
+	}
+	dir := filepath.Dir(self)
+	fi, err := os.Stat(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if fi.Mode().Perm()&0o001 != 0 {
+		return nil
+	}
+	mode := fi.Mode().Perm() | 0o011 // group and other execute: traverse, not list
+	if err := os.Chmod(dir, mode); err != nil {
+		return fmt.Errorf("make %s traversable for the executor: %w", dir, err)
+	}
+	log.Printf("[exec] %s set to %04o: the executor must traverse it to run %s", dir, mode, self)
+	return nil
+}
+
 // RunExecShimIfRequested makes the process a privilege-drop shim when it was started
 // as one: as bash through the PATH shim, or as artex __artex-exec-drop for an MCP
 // stdio command; or the isolation self-test probe (isolation_unix.go). It exits or

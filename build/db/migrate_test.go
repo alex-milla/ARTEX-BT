@@ -1,6 +1,7 @@
 package db
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
@@ -522,7 +523,67 @@ func TestLessonWithdrawnMigrationKeepsExistingEvidence(t *testing.T) {
 	}
 }
 
+// An install whose database recorded a migration from a Windows checkout (CRLF
+// bytes embedded) must start on a Linux build of the same file (LF bytes), and the
+// other way round: same migration, different line endings.
+func TestMigrationsAcceptLineEndingVariants(t *testing.T) {
+	dsn := scratchDSN(t, "lineendings")
+	lf := []byte("CREATE TABLE line_endings_probe (x INTEGER);\nINSERT INTO line_endings_probe VALUES (1);\n")
+	crlf := bytes.ReplaceAll(lf, []byte("\n"), []byte("\r\n"))
+
+	d, err := openWithMigrations(dsn, withEmbedded(t, fstest.MapFS{"0003_probe.sql": {Data: crlf}}))
+	if err != nil {
+		t.Fatalf("CRLF Open: %v", err)
+	}
+	d.Close()
+
+	d, err = openWithMigrations(dsn, withEmbedded(t, fstest.MapFS{"0003_probe.sql": {Data: lf}}))
+	if err != nil {
+		t.Fatalf("Open with LF after CRLF: %v", err)
+	}
+	var rows int
+	if err := d.QueryRow(`SELECT count(*) FROM line_endings_probe`).Scan(&rows); err != nil {
+		t.Fatal(err)
+	}
+	if rows != 1 {
+		t.Errorf("line_endings_probe rows = %d, want 1 (the migration must not run twice)", rows)
+	}
+	d.Close()
+
+	// A real edit is still refused: only the line endings are interchangeable.
+	if d, err := openWithMigrations(dsn, withEmbedded(t, fstest.MapFS{"0003_probe.sql": {Data: append([]byte("-- edited\n"), lf...)}})); err == nil {
+		d.Close()
+		t.Fatal("an edited migration was accepted")
+	}
+}
+
+func TestChecksumVariants(t *testing.T) {
+	lf := []byte("SELECT 1;\nSELECT 2;\n")
+	crlf := bytes.ReplaceAll(lf, []byte("\n"), []byte("\r\n"))
+	for _, content := range [][]byte{lf, crlf} {
+		got := checksumVariants(content)
+		if len(got) != 2 {
+			t.Fatalf("checksumVariants(%q) = %v, want the LF and CRLF hashes", content, got)
+		}
+		if got[0] != sha256Hex(content) {
+			t.Errorf("first variant must be the file's own hash: %v", got)
+		}
+		if got[0] == got[1] {
+			t.Errorf("LF and CRLF variants must differ for %q: %v", content, got)
+		}
+	}
+	// The plain text's CRLF hash equals the CRLF file's own hash: the pair is real.
+	if sha256Hex(crlf) != checksumVariants(lf)[1] {
+		t.Error("the CRLF variant of LF content must equal the CRLF file's hash")
+	}
+	// Two files with no line endings share one variant.
+	if got := checksumVariants([]byte("SELECT 1;")); len(got) != 1 {
+		t.Errorf("line-ending-free content = %v, want one variant", got)
+	}
+}
+
 // An install created before upstream reserved 0018..0026 records the reports
+
 // migration as 0018_reports.sql. Open must renumber that row to 0027_reports.sql
 // and apply the backlog the rename exposes, instead of refusing the database.
 func TestRenumberedReportsMigrationUpgradesLegacyInstall(t *testing.T) {

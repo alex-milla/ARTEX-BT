@@ -57,11 +57,16 @@ func BaseDir() string {
 }
 
 // KeyDir holds jwt.key and secret.key: ARTEX_JWT_KEY_DIR (the Docker image points
-// it at the /app/keys volume) or the base dir. Never the browsable data dir.
+// it at the /app/keys volume) or <base dir>/keys. Never the browsable data dir and
+// never the base dir itself: the install tightens this directory to 0700, and the
+// base dir holds the artex binary that agent processes (uid 10001 through the Bash
+// shim) must be able to traverse and execute. Releases up to 0.0.11-BT used the
+// base dir here, so their jwt.key and secret.key are adopted from it on first start
+// (server.LockDownKeyDir, loadOrCreateJWTKey, loadSecretKey).
 func KeyDir() string {
 	dir := strings.TrimSpace(os.Getenv("ARTEX_JWT_KEY_DIR"))
 	if dir == "" {
-		dir = BaseDir()
+		dir = filepath.Join(BaseDir(), "keys")
 	}
 	if abs, err := filepath.Abs(dir); err == nil {
 		dir = abs

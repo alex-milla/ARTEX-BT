@@ -22,6 +22,15 @@ func captureLog(t *testing.T, fn func()) string {
 	return buf.String()
 }
 
+// withManagedContainer describes the host to EnforceIsolation: a managed container
+// image (Docker) or a standalone install (systemd/LXC/Windows/macOS).
+func withManagedContainer(t *testing.T, v bool) {
+	t.Helper()
+	prev := managedContainer
+	managedContainer = func() bool { return v }
+	t.Cleanup(func() { managedContainer = prev })
+}
+
 // The start decision, branch by branch.
 func TestEnforceIsolation(t *testing.T) {
 	cause := errors.New("Bash runs as uid 0, not the executor uid 10001")
@@ -29,19 +38,20 @@ func TestEnforceIsolation(t *testing.T) {
 	off := ExecPrivilege{}                                       // not root, or -exec-uid=-1
 	const banner = "AGENT ISOLATION IS DEGRADED"
 
+	t.Setenv(StrictIsolationEnv, "")
+
+	// A managed container image keeps upstream's fail-closed start where isolation
+	// is expected to work (Linux with the privilege drop).
 	var (
 		st  IsolationStatus
 		err error
 	)
-
-	// Fail-closed where isolation is expected to work (Linux with the privilege drop)
-	// or when ARTEX_STRICT_ISOLATION=1 asks for it everywhere.
-	var out string
+	withManagedContainer(t, true)
 	for _, c := range []struct {
 		goos string
 		p    ExecPrivilege
 	}{{"linux", root}} {
-		out = captureLog(t, func() { st, err = EnforceIsolation(c.goos, c.p, cause, false) })
+		out := captureLog(t, func() { st, err = EnforceIsolation(c.goos, c.p, cause, false) })
 		if err == nil || !strings.Contains(err.Error(), cause.Error()) || !strings.Contains(err.Error(), AllowUnisolatedEnv+"=1") {
 			t.Fatalf("%s drop=%v: err = %v, want fatal error naming cause and %s=1", c.goos, c.p.Enabled, err, AllowUnisolatedEnv)
 		}
@@ -49,30 +59,41 @@ func TestEnforceIsolation(t *testing.T) {
 			t.Fatalf("%s drop=%v: status %+v, unexpected banner in\n%s", c.goos, c.p.Enabled, st, out)
 		}
 	}
+
+	// ARTEX_STRICT_ISOLATION=1 asks for a fail-closed start everywhere.
 	t.Setenv(StrictIsolationEnv, "1")
 	for _, c := range []struct {
 		goos string
 		p    ExecPrivilege
-	}{{"linux", off}, {"windows", off}, {"darwin", off}, {"darwin", root}} {
+	}{{"linux", root}, {"linux", off}, {"windows", off}, {"darwin", off}, {"darwin", root}} {
 		if _, err = EnforceIsolation(c.goos, c.p, cause, false); err == nil {
 			t.Fatalf("%s drop=%v with %s=1: want a fatal error", c.goos, c.p.Enabled, StrictIsolationEnv)
 		}
 	}
 	t.Setenv(StrictIsolationEnv, "")
 
-	// A host that cannot isolate agents starts degraded with the banner: refusing it
-	// would break every standalone (non-root systemd, Windows, macOS) install.
-	for _, c := range []struct {
-		goos string
-		p    ExecPrivilege
-	}{{"linux", off}, {"windows", off}, {"darwin", off}, {"darwin", root}} {
-		out = captureLog(t, func() { st, err = EnforceIsolation(c.goos, c.p, cause, false) })
-		if err != nil || st.Mode != IsolationDegraded || st.Reason != cause.Error() {
-			t.Fatalf("%s drop=%v: status %+v err %v, want a degraded start", c.goos, c.p.Enabled, st, err)
+	// A standalone install starts degraded with the banner instead of entering a
+	// restart loop: refusing it would brick every systemd/LXC install after a
+	// permission mistake in an update (the 0.0.11-BT lock-down did exactly that).
+	for _, managed := range []bool{false, true} {
+		withManagedContainer(t, managed)
+		for _, c := range []struct {
+			goos string
+			p    ExecPrivilege
+		}{{"linux", off}, {"windows", off}, {"darwin", off}, {"darwin", root}} {
+			out := captureLog(t, func() { st, err = EnforceIsolation(c.goos, c.p, cause, false) })
+			if err != nil || st.Mode != IsolationDegraded || st.Reason != cause.Error() {
+				t.Fatalf("%s drop=%v (managed %v): status %+v err %v, want a degraded start", c.goos, c.p.Enabled, managed, st, err)
+			}
+			if !strings.Contains(out, banner) {
+				t.Fatalf("%s drop=%v (managed %v): degraded start did not log the banner:\n%s", c.goos, c.p.Enabled, managed, out)
+			}
 		}
-		if !strings.Contains(out, banner) {
-			t.Fatalf("%s drop=%v: degraded start did not log the banner:\n%s", c.goos, c.p.Enabled, out)
-		}
+	}
+	withManagedContainer(t, false)
+	out := captureLog(t, func() { st, err = EnforceIsolation("linux", root, cause, false) })
+	if err != nil || st.Mode != IsolationDegraded || !strings.Contains(out, banner) || !strings.Contains(out, StrictIsolationEnv+"=1") {
+		t.Fatalf("standalone Linux root: status %+v err %v, want degraded with a banner naming %s\n%s", st, err, StrictIsolationEnv, out)
 	}
 
 	// Explicit opt-out (ARTEX_ALLOW_UNISOLATED=1): starts degraded with a loud warning banner.
