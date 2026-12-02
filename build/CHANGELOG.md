@@ -2,6 +2,28 @@
 
 All notable changes to this project are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.0.13-BT] - 2026-12-02
+
+The update finished but the page kept saying "Restart required · Waiting for the
+server to restart…" forever, and an install without a working restart hook left
+the old binary running.
+
+### Fixed
+
+- **The GUI reloads itself after an update.** `POST /api/system/update/install`
+  answers only once the job is complete, so the poll that lived behind
+  `job.state === "running"` never started. The page now polls `/api/health`
+  while `restart_required` is set and reloads when the server answers with the
+  new version. Version comparison ignores the `v` of a GitHub tag
+  (`v0.0.13-BT` vs `0.0.13-BT`), which also blocked the old check.
+- **The server restarts itself after install and restore.** The configured
+  `ARTEX_UPDATE_RESTART_CMD` still runs first, but it is no longer the only path:
+  the process then replaces its own image with the binary the installer just
+  wrote (`execv`, same PID) on unix. An install with no systemd hook, a run under
+  `start.sh`, or a command that returns without replacing the process no longer
+  leaves the old binary serving. Off unix there is no portable in-place restart;
+  the service supervisor keeps that job and the GUI still says so.
+
 ## [0.0.12-BT] - 2026-12-02
 
 Hotfix release: `0.0.11-BT` could put a standalone install into a permanent

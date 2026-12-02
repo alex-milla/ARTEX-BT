@@ -65,6 +65,16 @@ install are adopted automatically on the first start (`server.LockDownKeyDir`,
 `auth.loadOrCreateJWTKey`, `db.loadSecretKey`) and `EnsureExecutorTraversal`
 restores the `+x` bits of an install directory that already lost them.
 
+## Update restart: the server replaces itself
+
+`ARTEX_UPDATE_RESTART_CMD` (set by `bootstrap-update.sh` to
+`systemctl restart artex`) is still honoured, but it is no longer the only way an
+install activates the new binary. After install and restore the server runs the
+command and then, on unix, `execv`s the binary the installer wrote into its own
+PID. That covers a standalone install with no systemd hook, a run under
+`start.sh`, and a restart command that returns without replacing the process. The
+GUI waits for `/api/health` to report the new version and reloads itself.
+
 ## Migrations: reports moved to `0027`
 
 The reports migration shipped as `0018_reports.sql`. Upstream then added

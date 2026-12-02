@@ -11,8 +11,10 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestNormalizeUpdateConfig(t *testing.T) {
@@ -254,12 +256,56 @@ func TestParseRestartCommand(t *testing.T) {
 }
 
 func TestDefaultUpdateRestartValidation(t *testing.T) {
+	prevDelay, prevGrace, prevRestart := updateRestartDelay, updateRestartGrace, restartProcess
+	t.Cleanup(func() { updateRestartDelay, updateRestartGrace, restartProcess = prevDelay, prevGrace, prevRestart })
+	updateRestartDelay, updateRestartGrace = 0, 0
+	called := make(chan struct{}, 4)
+	restartProcess = func() error { called <- struct{}{}; return nil }
+
 	t.Setenv("ARTEX_UPDATE_RESTART_CMD", "   ")
 	if err := defaultUpdateRestart(); err != nil {
-		t.Fatalf("empty restart command should be a no-op: %v", err)
+		t.Fatalf("empty restart command should be accepted: %v", err)
 	}
+	select {
+	case <-called:
+	case <-time.After(5 * time.Second):
+		t.Fatal("with no restart command the server must restart itself")
+	}
+
 	t.Setenv("ARTEX_UPDATE_RESTART_CMD", "systemctl restart artex; curl http://evil.example")
 	if err := defaultUpdateRestart(); err == nil {
 		t.Fatal("shell metacharacters must be rejected before any process is started")
+	}
+	select {
+	case <-called:
+		t.Fatal("a rejected restart command must not restart the process")
+	case <-time.After(100 * time.Millisecond):
+	}
+}
+
+// The configured command runs first; whether it succeeds or not, the process then
+// replaces itself with the new binary, so an operator without a working supervisor
+// hook is not left running the old image.
+func TestUpdateRestartFallsBackToSelfRestart(t *testing.T) {
+	prevDelay, prevGrace, prevRestart := updateRestartDelay, updateRestartGrace, restartProcess
+	t.Cleanup(func() { updateRestartDelay, updateRestartGrace, restartProcess = prevDelay, prevGrace, prevRestart })
+	updateRestartDelay, updateRestartGrace = 0, 0
+	called := make(chan struct{}, 4)
+	restartProcess = func() error { called <- struct{}{}; return nil }
+
+	// A command that exists on the host and succeeds: it does not replace this
+	// process, so the fallback must run.
+	cmd := "true"
+	if runtime.GOOS == "windows" {
+		cmd = "cmd /c exit 0"
+	}
+	t.Setenv("ARTEX_UPDATE_RESTART_CMD", cmd)
+	if err := defaultUpdateRestart(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-called:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the in-place restart must run after a command that does not replace the process")
 	}
 }

@@ -55,8 +55,13 @@ Open **System → System Update** in the GUI:
 
 `ARTEX_UPDATE_REPO` / `ARTEX_UPDATE_BRANCH` environment variables win over the
 values saved in PostgreSQL, which win over the `origin` URL in `.git/config`.
-The restart command is always read from `ARTEX_UPDATE_RESTART_CMD`; without it
-the GUI marks the update as "Restart required" instead of restarting for you.
+The restart command is read from `ARTEX_UPDATE_RESTART_CMD`. It is no longer
+required for the restart to happen: the command runs first (when set), and the
+server then replaces its own process with the binary the installer just wrote
+(`execv` on the same PID). That covers an install with no systemd hook, a run
+under `start.sh`, and a command that exits without replacing the process. Off
+unix there is no portable in-place restart; Windows services are restarted by
+their own supervisor and the GUI keeps showing "Restart required".
 The value is split into whitespace-delimited arguments and executed **without a
 shell**: `;`, `|`, `&`, `$`, backticks, redirects, quotes and other shell syntax
 are rejected with an error (for example `systemctl restart artex; curl

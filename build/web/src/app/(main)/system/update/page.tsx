@@ -73,33 +73,48 @@ export default function SystemUpdatePage() {
     load();
   }, [load]);
 
-  // While a job runs, poll the status endpoint. Once the binary has been swapped
-  // and the service restarts, wait for /api/health to answer with the new
-  // version and reload the page automatically.
+  // While a job runs, poll the status endpoint for progress.
   React.useEffect(() => {
     if (status?.job.state !== "running") return;
     const timer = setInterval(() => {
       api
         .updateStatus()
-        .then((s) => {
-          setStatus(s);
-          if (s.job.state === "completed" && s.restart_required) {
-            api
-              .health()
-              .then((h) => {
-                if (h.ok && (h.version === s.latest_version || h.version === s.current_version)) {
-                  clearInterval(timer);
-                  toast.success(t("Update completed; reloading…"));
-                  setTimeout(() => window.location.reload(), 1200);
-                }
-              })
-              .catch(() => undefined);
+        .then(setStatus)
+        .catch(() => undefined);
+    }, 1500);
+    return () => clearInterval(timer);
+  }, [status?.job.state]);
+
+  // After the binary is swapped the backend restarts itself. The install request
+  // answers only once the job is done (state "completed", restart_required true),
+  // so waiting for a "running" state would never reload anything: wait for
+  // /api/health to report the new version instead, then reload the page. The grace
+  // period covers a reinstall of the same version, whose health answer matches
+  // before the process has actually been replaced.
+  const restartSince = React.useRef(0);
+  React.useEffect(() => {
+    if (!status?.restart_required) {
+      restartSince.current = 0;
+      return;
+    }
+    if (!restartSince.current) restartSince.current = Date.now();
+    const want = (status.latest_version || status.current_version || "").replace(/^v/, "");
+    const timer = setInterval(() => {
+      api
+        .health()
+        .then((h) => {
+          const got = (h.version || "").replace(/^v/, "");
+          const settled = restartSince.current > 0 && Date.now() - restartSince.current >= 6000;
+          if (h.ok && want !== "" && got === want && settled) {
+            clearInterval(timer);
+            toast.success(t("Update completed; reloading…"));
+            setTimeout(() => window.location.reload(), 1200);
           }
         })
         .catch(() => undefined);
     }, 1500);
     return () => clearInterval(timer);
-  }, [status]);
+  }, [status?.restart_required, status?.latest_version, status?.current_version]);
 
   const saveConfig = (clearToken = false) => {
     let tokenPatch: Partial<UpdateConfig> = {};

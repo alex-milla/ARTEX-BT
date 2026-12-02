@@ -468,8 +468,9 @@ func defaultUpdateSmokeTest(path string) error {
 }
 
 // parseRestartCommand validates ARTEX_UPDATE_RESTART_CMD before it is executed.
-// An empty value disables the restart hook. The command is tokenized on
-// whitespace only: no shell, no quoting, no pipes, no substitution.
+// An empty value disables the operator's own restart command (the server then
+// restarts itself, see restartProcess). The command is tokenized on whitespace
+// only: no shell, no quoting, no pipes, no substitution.
 func parseRestartCommand(raw string) ([]string, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
@@ -493,25 +494,47 @@ func parseRestartCommand(raw string) ([]string, error) {
 	return argv, nil
 }
 
-// defaultUpdateRestart is opt-in: the bootstrap update script sets
-// ARTEX_UPDATE_RESTART_CMD (for example "systemctl restart artex"). The command
-// is parsed into argv and started in a goroutine after one second, so the HTTP
-// handler can answer first and no shell is involved.
+// Seams so a test can observe the restart decision without replacing the test
+// process. The delays are variables only for that reason.
+var (
+	restartProcess     = defaultRestartProcess
+	updateRestartDelay = time.Second
+	updateRestartGrace = 3 * time.Second
+)
+
+// defaultUpdateRestart activates the binary the installer just wrote.
+//
+// ARTEX_UPDATE_RESTART_CMD (the bootstrap script sets "systemctl restart artex")
+// is run first, in a goroutine after a short delay so the HTTP handler can answer.
+// It is not the only path: an operator who never configured it, a run under
+// start.sh with no systemd, or a restart command that exits without replacing the
+// process would otherwise leave the old binary serving and the GUI waiting on
+// "Restart required" forever. Whatever happens with the command, the server then
+// replaces itself with the new binary (restartProcess), which keeps the same PID
+// and needs no supervisor.
 func defaultUpdateRestart() error {
 	argv, err := parseRestartCommand(os.Getenv("ARTEX_UPDATE_RESTART_CMD"))
 	if err != nil {
 		return err
 	}
-	if len(argv) == 0 {
-		return nil
-	}
 	go func() {
-		time.Sleep(time.Second)
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
-		if err := cmd.Run(); err != nil {
-			log.Printf("[update] restart command failed: %v", err)
+		time.Sleep(updateRestartDelay)
+		if len(argv) > 0 {
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+			runErr := cmd.Run()
+			cancel()
+			if runErr != nil {
+				log.Printf("[update] restart command failed: %v", runErr)
+			} else {
+				// A supervisor restart stops this process; give it that moment
+				// before taking over. If this process survives, the command did
+				// not replace it and the fallback below does.
+				time.Sleep(updateRestartGrace)
+			}
+		}
+		if err := restartProcess(); err != nil {
+			log.Printf("[update] automatic restart failed: %v; restart the artex service to activate the new binary", err)
 		}
 	}()
 	return nil
