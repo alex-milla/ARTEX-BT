@@ -22,7 +22,7 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Sheet, SheetContent, SheetFooter, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
 import { intlLocale, t } from "@/i18n";
@@ -315,81 +315,88 @@ export default function ReportsPage() {
         </CardContent>
       </Card>
 
-      <Sheet open={detail !== null} onOpenChange={(o) => !o && setDetail(null)}>
-        <SheetContent side="right" className="flex w-full flex-col gap-0 p-0 sm:max-w-3xl">
+      <Dialog open={detail !== null} onOpenChange={(o) => !o && setDetail(null)}>
+        <DialogContent className="flex h-[min(92dvh,960px)] w-[min(96vw,1200px)] max-w-none flex-col gap-0 overflow-hidden p-0 sm:max-w-none">
           {detail && (
             <>
-              <SheetHeader className="border-b p-4">
-                <SheetTitle className="flex items-center gap-2 truncate font-mono text-sm">
+              <DialogHeader className="border-b px-6 py-4 pr-12">
+                <DialogTitle className="flex items-center gap-2 truncate font-mono text-sm">
                   <FileTextIcon className="size-4 shrink-0" />
                   <span className="truncate" title={detail.title}>
                     {detail.title}
                   </span>
-                </SheetTitle>
+                </DialogTitle>
                 <div className="text-muted-foreground flex flex-wrap gap-3 text-xs">
                   <span>{fmtTime(detail.created_at)}</span>
                   {detail.target && <span>{detail.target}</span>}
                   {detail.source_path && <span>{detail.source_path}</span>}
                   {detail.conversation_id && <span>conv-{detail.conversation_id}</span>}
                 </div>
-              </SheetHeader>
+              </DialogHeader>
 
               {editing && draft ? (
-                <div className="min-h-0 flex-1 space-y-3 overflow-auto p-4">
-                  <div className="grid gap-2 sm:grid-cols-2">
-                    <div className="space-y-1">
-                      <Label>{t("Title")}</Label>
-                      <Input value={draft.title} onChange={(e) => setDraft({ ...draft, title: e.target.value })} />
+                <div className="min-h-0 flex-1 overflow-auto p-6">
+                  <div className="mx-auto w-full max-w-4xl space-y-3">
+                    <div className="grid gap-2 sm:grid-cols-2">
+                      <div className="space-y-1">
+                        <Label>{t("Title")}</Label>
+                        <Input value={draft.title} onChange={(e) => setDraft({ ...draft, title: e.target.value })} />
+                      </div>
+                      <div className="space-y-1">
+                        <Label>{t("Report type")}</Label>
+                        <Select value={draft.kind} onValueChange={(v) => setDraft({ ...draft, kind: v })}>
+                          <SelectTrigger>
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {KIND_OPTIONS.filter((o) => o.value !== "all").map((o) => (
+                              <SelectItem key={o.value} value={o.value}>
+                                {o.label}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </div>
+                      <div className="space-y-1">
+                        <Label>{t("Target")}</Label>
+                        <Input value={draft.target} onChange={(e) => setDraft({ ...draft, target: e.target.value })} />
+                      </div>
+                      <div className="space-y-1">
+                        <Label>{t("Summary")}</Label>
+                        <Input
+                          value={draft.summary}
+                          onChange={(e) => setDraft({ ...draft, summary: e.target.value })}
+                        />
+                      </div>
                     </div>
                     <div className="space-y-1">
-                      <Label>{t("Report type")}</Label>
-                      <Select value={draft.kind} onValueChange={(v) => setDraft({ ...draft, kind: v })}>
-                        <SelectTrigger>
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {KIND_OPTIONS.filter((o) => o.value !== "all").map((o) => (
-                            <SelectItem key={o.value} value={o.value}>
-                              {o.label}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
+                      <Label>{t("Content")}</Label>
+                      <Textarea
+                        value={draft.content}
+                        onChange={(e) => setDraft({ ...draft, content: e.target.value })}
+                        spellCheck={false}
+                        className="min-h-[55vh] resize-y font-mono text-xs leading-relaxed"
+                      />
                     </div>
-                    <div className="space-y-1">
-                      <Label>{t("Target")}</Label>
-                      <Input value={draft.target} onChange={(e) => setDraft({ ...draft, target: e.target.value })} />
-                    </div>
-                    <div className="space-y-1">
-                      <Label>{t("Summary")}</Label>
-                      <Input value={draft.summary} onChange={(e) => setDraft({ ...draft, summary: e.target.value })} />
-                    </div>
-                  </div>
-                  <div className="space-y-1">
-                    <Label>{t("Content")}</Label>
-                    <Textarea
-                      value={draft.content}
-                      onChange={(e) => setDraft({ ...draft, content: e.target.value })}
-                      spellCheck={false}
-                      className="min-h-[50vh] resize-y font-mono text-xs leading-relaxed"
-                    />
                   </div>
                 </div>
               ) : (
-                <div className="min-h-0 flex-1 overflow-auto p-4">
-                  {raw ? (
-                    <pre className="rounded-md bg-muted/70 p-3 font-mono text-xs whitespace-pre-wrap">
-                      {detail.content}
-                    </pre>
-                  ) : (
-                    <div className="rounded-md border bg-muted/20 p-4">
-                      <Markdown text={detail.content} />
-                    </div>
-                  )}
+                <div className="min-h-0 flex-1 overflow-auto p-6">
+                  <div className="mx-auto w-full max-w-4xl">
+                    {raw ? (
+                      <pre className="rounded-md bg-muted/70 p-4 font-mono text-xs whitespace-pre-wrap">
+                        {detail.content}
+                      </pre>
+                    ) : (
+                      <div className="rounded-md border bg-muted/20 p-6">
+                        <Markdown text={detail.content} />
+                      </div>
+                    )}
+                  </div>
                 </div>
               )}
 
-              <SheetFooter className="flex-row flex-wrap items-center justify-between gap-2 border-t p-3">
+              <div className="flex flex-row flex-wrap items-center justify-between gap-2 border-t px-6 py-3">
                 <div className="text-muted-foreground text-xs">{viewLabel}</div>
                 <div className="flex flex-wrap gap-2">
                   {!editing && (
@@ -431,11 +438,11 @@ export default function ReportsPage() {
                     </Button>
                   )}
                 </div>
-              </SheetFooter>
+              </div>
             </>
           )}
-        </SheetContent>
-      </Sheet>
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={importOpen} onOpenChange={setImportOpen}>
         <DialogContent className="sm:max-w-md">

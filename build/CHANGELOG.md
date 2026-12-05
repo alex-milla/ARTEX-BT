@@ -2,6 +2,17 @@
 
 All notable changes to this project are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.0.14-BT] - 2026-12-05
+
+The report viewer opened as a narrow side sheet, which made reports hard to read.
+
+### Fixed
+
+- **Reports open in a centered document viewer.** The report detail no longer uses a
+  narrow right-side sheet; it opens in a centered, near-full-screen dialog with a
+  readable document width so the report content is the focus instead of being
+  squeezed to one side.
+
 ## [0.0.13-BT] - 2026-12-02
 
 The update finished but the page kept saying "Restart required · Waiting for the
