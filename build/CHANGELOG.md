@@ -2,6 +2,40 @@
 
 All notable changes to this project are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.0.15-BT] - 2026-12-11
+
+Upstream integration: the 770 commits of `BaaRai/ARTEX` after `v0.7.1` (through
+`38c7759`) are merged into the fork, keeping every ARTEX-BT feature.
+
+### Added
+
+- **All upstream features since `v0.7.1`**: users, sessions and identity tables with
+  session-backed tokens and sign-out revocation; Turbo mode; coverage mode with the
+  coverage frontier; proxy pool; Dreamer candidates; DNSLog callback platform and SSRF
+  verification; traffic retention; Slack and Teams notifications; MaaS session
+  affinity and cache-policy preview; bundled ffuf wordlists; task-scoped stdio MCP
+  containers; the Kubernetes sandbox backend and its Helm chart; `artex-evidence-verify`;
+  the `artex-nmap` proxy wrapper; the shared-browser live view; the Workspace file
+  preview; and the reducer/TanStack Query frontend refactor.
+
+### Changed
+
+- **Upstream migrations 0027..0032 are applied.** The fork's reports migration moved
+  from `0027_reports.sql` to `0033_reports.sql`; an existing install that recorded it
+  as `0018` or `0027` is renumbered in place at startup before the upstream backlog
+  runs, so no data is lost.
+- **Every API route now declares its permission.** Fork routes (Reports, System
+  Update) are registered through the same `s.handle(..., perm.Authenticated, ...)`
+  mux as upstream, so they keep answering instead of the fail-closed 403.
+- **Language policy unchanged**: the console ships English and Simplified Chinese;
+  upstream's French locale is not registered.
+
+### Fixed
+
+- **The fork's features kept through the merge**: published Reports (tools, API,
+  page, Send to Reports), System Update (updater, API, GUI), the per-profile Context
+  mode selector with Local/Cloud badges, and the cache-prefix window heuristic.
+
 ## [0.0.14-BT] - 2026-12-05
 
 The report viewer opened as a narrow side sheet, which made reports hard to read.
