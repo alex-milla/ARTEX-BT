@@ -35,6 +35,8 @@ export type ProfileForm = {
   rpm: string;
   /** Context window (K tokens); 0 = default 200K. */
   cw: string;
+  /** Fork context regime override: auto detects, local forces bounded/chunked, cloud forces full history. */
+  contextStrategy: "auto" | "local" | "cloud";
   /** EUR per 1M tokens; "0" = unset. */
   prices: { input: string; output: string; cacheRead: string; cacheWrite: string };
   thinkingType: string;
