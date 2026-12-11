@@ -53,13 +53,14 @@ var migrationNameRE = regexp.MustCompile(`^([0-9]{4})_[a-z0-9_]+\.sql$`)
 // legacyMigrationRenames maps a migration file name that an earlier build of this
 // fork published under a lower number to the name that file carries now.
 //
-// The reports migration shipped as 0018_reports.sql. Upstream then added its own
-// 0018..0026, so the file had to move to 0027_reports.sql to keep the numbering a
-// single, contiguous sequence. An install created before the renumbering still
-// records version 18 under the old name; renaming that row is lossless because the
-// file content (and therefore its checksum) is unchanged.
+// The reports migration shipped as 0018_reports.sql, then as 0027_reports.sql
+// after upstream reserved 0018..0026. Upstream has since added 0027..0032, so the
+// file moved again to 0033_reports.sql. An install created by any earlier build
+// still records its old version under the old name; renaming that row is lossless
+// because the file content (and therefore its checksum) is unchanged.
 var legacyMigrationRenames = map[string]string{
-	"0018_reports.sql": "0027_reports.sql",
+	"0018_reports.sql": "0033_reports.sql",
+	"0027_reports.sql": "0033_reports.sql",
 }
 
 // appliedRow is one recorded migration in schema_migrations.

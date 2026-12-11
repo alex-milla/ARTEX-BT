@@ -21,6 +21,7 @@ import {
   TargetIcon,
 } from "lucide-react";
 
+import { DreamerFacts } from "@/components/dreamer-facts";
 import { StatusBadge } from "@/components/status-badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardFooter } from "@/components/ui/card";
@@ -30,11 +31,18 @@ import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectVa
 import { Skeleton } from "@/components/ui/skeleton";
 import { intlLocale, t } from "@/i18n";
 import { api } from "@/lib/api";
+import { formatFactScopeChips, parseFactScope } from "@/lib/coverage-frontier";
 import { setVisibleInterval } from "@/lib/polling";
 import { type Tone, toneClasses, toneDot } from "@/lib/status";
 import { taskAssetTypeLabel } from "@/lib/task-assets";
 import type { Edge, ExploreKind, FindingAsset, NewAssetType, TaskNode } from "@/lib/types";
 import { cn } from "@/lib/utils";
+
+import {
+  type BroadcastFeedContent,
+  broadcastTabReducer,
+  initialBroadcastTabState,
+} from "../_state/broadcast-tab.reducer";
 
 const PAGE_SIZES = [20, 50, 100];
 const POLL_MS = 8000;
@@ -346,6 +354,8 @@ function BroadcastRow({
   const Icon = meta.icon;
   const ts = Date.parse(node.ts);
   const summary = summaryOf(node);
+  const factScope = kind === "fact" ? parseFactScope(node.payload) : { scope: null, warning: null };
+  const factScopeChips = factScope.scope ? formatFactScopeChips(factScope.scope) : [];
   const upstream = edges.filter((e) => e.dst === node.id).map((e) => ({ rel: e.rel, id: e.src }));
   const downstream = edges.filter((e) => e.src === node.id).map((e) => ({ rel: e.rel, id: e.dst }));
 
@@ -396,6 +406,26 @@ function BroadcastRow({
               <span className="ml-auto shrink-0 text-xs text-muted-foreground">{node.origin || "system"}</span>
             </div>
             <p className={cn("mt-1 text-sm", !open && "line-clamp-2")}>{summary || t("Node #{id}", { id: node.id })}</p>
+            {(factScopeChips.length > 0 || factScope.warning) && (
+              <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                {factScopeChips.map((chip) => (
+                  <span
+                    key={chip}
+                    className="rounded border bg-muted/60 px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground"
+                  >
+                    {chip}
+                  </span>
+                ))}
+                {factScope.warning && (
+                  <span
+                    title={factScope.warning}
+                    className="rounded border border-amber-500/40 bg-amber-500/10 px-1.5 py-0.5 text-[11px] font-medium text-amber-700 dark:text-amber-300"
+                  >
+                    {t("Unscoped negative")}
+                  </span>
+                )}
+              </div>
+            )}
           </div>
         </button>
 
@@ -436,23 +466,11 @@ function BroadcastRow({
 }
 
 export function BroadcastTab({ taskId }: { taskId: string }) {
-  const [kinds, setKinds] = React.useState<ExploreKind[]>([]);
-  const [queryInput, setQueryInput] = React.useState("");
-  const [query, setQuery] = React.useState("");
-  const [order, setOrder] = React.useState<"asc" | "desc">("desc");
-  const [page, setPage] = React.useState(1);
-  const [size, setSize] = React.useState(20);
-  const [live, setLive] = React.useState(true);
-
-  const [items, setItems] = React.useState<TaskNode[]>([]);
-  const [edges, setEdges] = React.useState<Edge[]>([]);
-  const [refs, setRefs] = React.useState<Record<string, TaskNode>>({});
-  const [assets, setAssets] = React.useState<Record<string, FindingAsset[]>>({});
-  const [total, setTotal] = React.useState(0);
-  const [loaded, setLoaded] = React.useState(false);
-  const [freshIDs, setFreshIDs] = React.useState<Set<string>>(new Set());
-  const [pending, setPending] = React.useState(0);
-  const [now, setNow] = React.useState(0);
+  const [state, dispatch] = React.useReducer(broadcastTabReducer, initialBroadcastTabState);
+  const { filters, pagination, live, feed, now } = state;
+  const { kinds, queryInput, query, order } = filters;
+  const { page, size } = pagination;
+  const { items, edges, refs, assets, total, loaded, freshIDs, pending } = feed;
 
   const seenRef = React.useRef<Set<string>>(new Set());
   const baselineRef = React.useRef<number | null>(null);
@@ -462,17 +480,15 @@ export function BroadcastTab({ taskId }: { taskId: string }) {
   const atLive = page === 1 && order === "desc";
 
   React.useEffect(() => {
-    setNow(Date.now());
-    const t = setInterval(() => setNow(Date.now()), 30000);
+    dispatch({ type: "ticked", now: Date.now() });
+    const t = setInterval(() => dispatch({ type: "ticked", now: Date.now() }), 30000);
     return () => clearInterval(t);
   }, []);
 
   // Input debounce: the query fires 300ms after typing stops, and returns to page 1.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the reducer reads the latest input; re-arm on every keystroke.
   React.useEffect(() => {
-    const t = setTimeout(() => {
-      setQuery(queryInput);
-      setPage(1);
-    }, 300);
+    const t = setTimeout(() => dispatch({ type: "queryDebounced" }), 300);
     return () => clearTimeout(t);
   }, [queryInput]);
 
@@ -486,7 +502,7 @@ export function BroadcastTab({ taskId }: { taskId: string }) {
       streamRef.current = stream;
       seenRef.current = new Set();
       baselineRef.current = null;
-      setPending(0);
+      dispatch({ type: "streamReset" });
     }
     const load = () =>
       api
@@ -494,25 +510,24 @@ export function BroadcastTab({ taskId }: { taskId: string }) {
         .then((r) => {
           if (!alive) return;
           // The live seat refreshes every round; other positions render only the first time, then polls just update the unread count.
+          let content: BroadcastFeedContent | null = null;
           if (atLive || !rendered) {
             rendered = true;
-            setItems(r.items);
-            setEdges(r.edges);
-            setRefs(r.refs);
-            setAssets(r.assets);
+            content = { items: r.items, edges: r.edges, refs: r.refs, assets: r.assets };
           }
-          setTotal(r.total);
+          let freshIDs: Set<string> | null = null;
+          let pending: number;
           if (atLive) {
             const seen = seenRef.current;
-            setFreshIDs(seen.size === 0 ? new Set() : new Set(r.items.filter((n) => !seen.has(n.id)).map((n) => n.id)));
+            freshIDs = seen.size === 0 ? new Set() : new Set(r.items.filter((n) => !seen.has(n.id)).map((n) => n.id));
             seenRef.current = new Set(r.items.map((n) => n.id));
             baselineRef.current = r.total;
-            setPending(0);
+            pending = 0;
           } else {
             const base = baselineRef.current;
-            setPending(base === null ? 0 : Math.max(0, r.total - base));
+            pending = base === null ? 0 : Math.max(0, r.total - base);
           }
-          setLoaded(true);
+          dispatch({ type: "feedLoaded", total: r.total, content, freshIDs, pending });
         })
         .catch(() => {
           // Polling is best-effort: keep the last successful broadcast content and retry automatically next round.
@@ -530,17 +545,6 @@ export function BroadcastTab({ taskId }: { taskId: string }) {
     };
   }, [taskId, page, size, kinds, query, order, live, atLive]);
 
-  const toggleKind = (kind: ExploreKind) => {
-    setKinds((cur) => (cur.includes(kind) ? cur.filter((k) => k !== kind) : [...cur, kind]));
-    setPage(1);
-  };
-
-  const backToLive = () => {
-    setPage(1);
-    setOrder("desc");
-    setPending(0);
-  };
-
   // Server-side refs only fill in "neighbors not on this page"; references between same-page nodes must fall back to items,
   // otherwise adjacent broadcasts referencing each other degrade to a bare "Node #id".
   const nodeIndex = React.useMemo(() => {
@@ -555,7 +559,7 @@ export function BroadcastTab({ taskId }: { taskId: string }) {
 
   // When switching tasks or filters shrinks the count, pull the page number back in bounds.
   React.useEffect(() => {
-    if (page > pageCount) setPage(pageCount);
+    if (page > pageCount) dispatch({ type: "pageClamped", pageCount });
   }, [page, pageCount]);
 
   // Group by day: the stream breaks at date boundaries, so paging a long task still shows which day things happened.
@@ -576,7 +580,7 @@ export function BroadcastTab({ taskId }: { taskId: string }) {
           <SearchIcon className="absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
           <Input
             value={queryInput}
-            onChange={(e) => setQueryInput(e.target.value)}
+            onChange={(e) => dispatch({ type: "queryInputChanged", queryInput: e.target.value })}
             placeholder={t("Search content / source / node id")}
             className="h-8 pl-8"
             aria-label={t("Search broadcasts")}
@@ -590,7 +594,7 @@ export function BroadcastTab({ taskId }: { taskId: string }) {
               <button
                 key={kind}
                 type="button"
-                onClick={() => toggleKind(kind)}
+                onClick={() => dispatch({ type: "kindToggled", kind })}
                 aria-pressed={active}
                 className={cn(
                   "rounded-md border px-2 py-0.5 text-xs font-medium transition-colors",
@@ -607,8 +611,7 @@ export function BroadcastTab({ taskId }: { taskId: string }) {
               size="sm"
               className="h-7 px-2 text-xs"
               onClick={() => {
-                setKinds([]);
-                setPage(1);
+                dispatch({ type: "kindsCleared" });
               }}
             >
               {t("Clear")}
@@ -621,8 +624,7 @@ export function BroadcastTab({ taskId }: { taskId: string }) {
             size="sm"
             className="h-8"
             onClick={() => {
-              setOrder((o) => (o === "desc" ? "asc" : "desc"));
-              setPage(1);
+              dispatch({ type: "orderToggled" });
             }}
             aria-label={
               order === "desc"
@@ -637,7 +639,7 @@ export function BroadcastTab({ taskId }: { taskId: string }) {
             variant={live ? "outline" : "secondary"}
             size="sm"
             className="h-8"
-            onClick={() => setLive((v) => !v)}
+            onClick={() => dispatch({ type: "liveToggled" })}
             aria-label={live ? t("Pause auto-refresh") : t("Resume auto-refresh")}
           >
             {live ? <PauseIcon /> : <PlayIcon />}
@@ -646,11 +648,15 @@ export function BroadcastTab({ taskId }: { taskId: string }) {
         </div>
       </div>
 
+      {!query && (kinds.length === 0 || kinds.includes("fact")) && (
+        <DreamerFacts key={taskId} taskId={taskId} live={live} />
+      )}
+
       {/* Unread hint shown when away from the live seat */}
       {!atLive && pending > 0 && (
         <button
           type="button"
-          onClick={backToLive}
+          onClick={() => dispatch({ type: "backToLive" })}
           className="flex w-full items-center justify-center gap-1.5 border-b bg-primary/10 py-1.5 text-xs font-medium text-primary hover:bg-primary/15"
         >
           <ArrowUpToLineIcon className="size-3.5" />
@@ -695,8 +701,7 @@ export function BroadcastTab({ taskId }: { taskId: string }) {
         <Select
           value={String(size)}
           onValueChange={(v) => {
-            setSize(Number(v));
-            setPage(1);
+            dispatch({ type: "pagination/sizeChanged", size: Number(v) });
           }}
         >
           <SelectTrigger size="sm" className="h-7 w-24">
@@ -720,7 +725,7 @@ export function BroadcastTab({ taskId }: { taskId: string }) {
             variant="outline"
             size="icon-sm"
             disabled={page <= 1}
-            onClick={() => setPage((p) => Math.max(1, p - 1))}
+            onClick={() => dispatch({ type: "previousPage" })}
             aria-label={t("Previous page")}
           >
             <ChevronLeftIcon />
@@ -732,7 +737,7 @@ export function BroadcastTab({ taskId }: { taskId: string }) {
             variant="outline"
             size="icon-sm"
             disabled={page >= pageCount}
-            onClick={() => setPage((p) => Math.min(pageCount, p + 1))}
+            onClick={() => dispatch({ type: "nextPage", pageCount })}
             aria-label={t("Next page")}
           >
             <ChevronRightIcon />

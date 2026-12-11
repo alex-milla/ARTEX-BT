@@ -42,6 +42,7 @@ func jsonResult(v any) (actool.Result, error) {
 //nolint:unused // used as the hostTools provider in wireAgentAugment
 func (s *Server) hostTools() ([]actool.CoreTool, map[string][]string) {
 	tools := append(s.m.HostTools(), s.orchestrationTools()...)
+	tools = append(tools, s.dnslogTool())
 	tools = append(tools, s.findingRetestTools()...)
 	tools = append(tools, s.platformTools()...) // platform operation tools (create/edit skills/tools/MCP, for Auto)
 	tools = append(tools, s.reportTools()...)   // publish_report / list_reports: universal deliverable capability, not bound per agent
@@ -342,18 +343,28 @@ func (s *Server) toolSpawnTask() actool.CoreTool {
 			// the block rules of the calling task. Read from the caller's scope, never
 			// from parent_ref (optional and written by the model). Pins and allow rules
 			// are never copied. Gate-off caller or no scope: created as before.
+			// The caller id is read whether or not the gate is on (#841, review
+			// 6154399166): it is the trust boundary for company-grant inheritance,
+			// and a chat session (ConversationID, no TaskID) leaves it 0 so nothing
+			// is auto-approved for the child.
 			var gate *bool
 			var blockRules []db.TaskInterceptRuleInput
-			if scope, ok := intercept.TargetScopeFromContext(ctx); ok && scope.Enabled != nil && scope.Enabled() {
-				on := true
-				gate = &on
-				if callerID, err := strconv.ParseInt(scope.TaskID, 10, 64); err == nil && callerID > 0 {
-					block, _, err := s.m.Assets().TaskInterceptRulesSplit(callerID)
-					if err != nil {
-						return actool.Errorf("read the block rules of the calling task: " + err.Error()), nil
-					}
-					for _, r := range block {
-						blockRules = append(blockRules, db.TaskInterceptRuleInput{Enabled: r.Enabled, Action: r.Action, Kind: r.Kind, Pattern: r.Pattern, Note: r.Note})
+			var callerID int64
+			if scope, ok := intercept.TargetScopeFromContext(ctx); ok {
+				if id, err := strconv.ParseInt(scope.TaskID, 10, 64); err == nil && id > 0 {
+					callerID = id
+				}
+				if scope.Enabled != nil && scope.Enabled() {
+					on := true
+					gate = &on
+					if callerID > 0 {
+						block, _, err := s.m.Assets().TaskInterceptRulesSplit(callerID)
+						if err != nil {
+							return actool.Errorf("read the block rules of the calling task: " + err.Error()), nil
+						}
+						for _, r := range block {
+							blockRules = append(blockRules, db.TaskInterceptRuleInput{Enabled: r.Enabled, Action: r.Action, Kind: r.Kind, Pattern: r.Pattern, Note: r.Note})
+						}
 					}
 				}
 			}
@@ -361,6 +372,7 @@ func (s *Server) toolSpawnTask() actool.CoreTool {
 				SourceTaskIDs:        sourceIDs,
 				CompanyIDs:           companyIDs,
 				CompanyScopeByAgent:  true,
+				CompanyScopeCallerID: callerID,
 				LLMProfileIDs:        llmIDs,
 				TimeoutSeconds:       a.TimeoutSeconds,
 				PlanHeartbeatSeconds: a.PlanHeartbeatSeconds,
@@ -385,7 +397,7 @@ func (s *Server) toolSpawnTask() actool.CoreTool {
 }
 
 func (s *Server) toolPauseTask() actool.CoreTool {
-	return wrTool("pause_task", "Pause the given task (stops its planner/worker loops).",
+	return wrTool("pause_task", "Pause the given task by stopping its active planner and worker loops while preserving all graph progress and artifacts. Reversible via operator resume or adding a new goal with set_goals.",
 		objSchema(map[string]any{"task_id": strParam("the id of the task to pause")}, "task_id"),
 		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
 			var a struct {
@@ -614,7 +626,7 @@ func (s *Server) seedOrchestrationTools() {
 	s.reseedMainAgentPrompt()         // mainagent prompt updated to orchestration-only (no shell/file/HTTP tools) → old DBs append a new default version (one-time)
 	s.reseedAutoPrompt()              // auto prompt hardened with explicit spawn_task(seed_first_intent=true) dispatch rules (one-time)
 	s.reseedPlannerPrompt()           // planner prompt: rewrites the "zero intents" justification rules + adds quantitative acceptance checks (one-time)
-	s.reseedWorkerPrompt()            // worker prompt: adds the evidence bar for negative conclusions (one-time)
+	s.reseedWorkerPrompt()            // worker prompt: evidence quotes output lines only, the command goes in detail (one-time)
 	s.seedReporterAgent()             // seeds the "report writer" agent + tool bindings + finding trigger (one-time)
 	s.upgradeReporterTriggerMessage() // backfill migration for old DBs: makes the reporter send evidence_version back (one-time)
 	s.seedFindingTrafficTools()       // adds optional evidence params and read-only evidence tools, preserving user config
@@ -623,7 +635,7 @@ func (s *Server) seedOrchestrationTools() {
 	s.seedFindingEvidenceSchema()     // optional counterevidence / confidence_rationale on report_finding, added once per DB
 	s.seedFactInputSchema()           // restore record_fact single/batch contracts
 	s.seedFactSourceSchema()          // source enum on record_fact, added once per DB
-	s.refreshRecordFactContract()     // record_fact publishes the facts-only contract (one-time)
+	s.refreshRecordFactContract()     // record_fact publishes the current contract texts (one-time per flag)
 	s.seedTaskScopeDescription()      // add_task_scope: "coverage scope, not enforced" replaces the authorization-boundary text
 	// Note: pentest's default tool bindings need no migration — BuiltinToolSeeds already seeds
 	// list_assets/insert_assets/report_finding/list_findings/list_companies together with
@@ -696,8 +708,11 @@ func (s *Server) seedTaskScopeDescription() {
 		if seed.Key != "add_task_scope" {
 			continue
 		}
+		previousCoverageDescription := strings.Replace(seed.Desc,
+			"it is the denominator of asset test coverage; this tool does not grant network access. In Docker mode the proxy enforces operator-approved scope; use network_access for a network approval request.",
+			"it is the denominator of asset test coverage; nothing blocks a tool call outside it.", 1)
 		_, err := s.m.pg.Exec(`UPDATE tools SET description=$1,updated_at=now()
-WHERE key='add_task_scope' AND system AND description=$2`, seed.Desc, oldTaskScopeDescription)
+WHERE key='add_task_scope' AND system AND description IN ($2,$3)`, seed.Desc, oldTaskScopeDescription, previousCoverageDescription)
 		if err != nil {
 			log.Printf("[tools] upgrade add_task_scope description: %v", err)
 		}
@@ -879,11 +894,12 @@ func (s *Server) reseedPlannerPrompt() {
 
 // reseedWorkerPrompt refreshes the worker prompt to [the current code default] — the record_fact section of the default body dropped the whole "for negative conclusions,
 // write observations + tentative readings" sentence and decoupled confidence (observed/inferred) from "whether this intent's options are exhausted" (these easily mislead the planner),
-// and tightened per-item facts arrays to the rare exception of "fully independent of each other, impossible to merge". Bumped the flag to v3 so existing old DBs refresh once more.
+// and tightened per-item facts arrays to the rare exception of "fully independent of each other, impossible to merge". v5: evidence quotes output lines only
+// and the command goes in detail, matching the provenance check. Bump the flag so existing old DBs refresh once more.
 // SeedPromptIfEmpty is first-insert-only; versions already in old DBs never got it, so version management [appends a new version] and switches to it; old versions stay in history and can be recovered.
 // settings flag guard → done only once. Fresh DBs need nothing. Structurally identical to reseedGoalsPrompt.
 func (s *Server) reseedWorkerPrompt() {
-	const flag = "worker_prompt_compact_v4"
+	const flag = "worker_prompt_compact_v5"
 	if v, _, _ := s.m.pg.GetSetting(flag); v == "true" {
 		return
 	}
@@ -904,7 +920,7 @@ func (s *Server) reseedWorkerPrompt() {
 		log.Printf("[prompts] failed to refresh worker prompt to the new default: %v", err)
 		return
 	}
-	log.Printf("[prompts] worker prompt: appended a new default version (context-lookup section narrowed to list_assets/list_findings, dropping list_facts/node_detail/asset_neighbors, one-time)")
+	log.Printf("[prompts] worker prompt: appended a new default version (evidence quotes output lines only, the command goes in detail, one-time)")
 }
 
 // reporterToolCallMessage must unconditionally require reading get_finding_traffic once before writing the report.

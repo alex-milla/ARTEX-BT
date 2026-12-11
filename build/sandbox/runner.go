@@ -46,6 +46,7 @@ func NewRunnerServer(token, version string, backend Backend) (*RunnerServer, err
 		backend: backend,
 		mux:     http.NewServeMux(),
 	}
+	rs.mux.HandleFunc("POST /v1/tasks/{id}/mcp", rs.withAuth(rs.handleMCP))
 	rs.mux.HandleFunc("GET /v1/health", rs.withAuth(rs.handleHealth))
 	rs.mux.HandleFunc("POST /v1/tasks/{id}/exec", rs.withAuth(rs.handleExec))
 	rs.mux.HandleFunc("POST /v1/tasks/{id}/kill", rs.withAuth(rs.handleKill))
@@ -106,6 +107,12 @@ func (rs *RunnerServer) handleExec(w http.ResponseWriter, r *http.Request) {
 	if err := ValidateExecRequest(&req); err != nil {
 		writeRunnerErr(w, http.StatusBadRequest, err.Error())
 		return
+	}
+	if d := req.droppedScope; len(d) > 0 {
+		if len(d) > 20 {
+			d = append(d[:20:20], fmt.Sprintf("... %d more", len(req.droppedScope)-20))
+		}
+		log.Printf("[runner] task %s: dropped %d invalid scope entries: %q", taskID, len(req.droppedScope), d)
 	}
 	res, err := rs.backend.Exec(r.Context(), taskID, req)
 	if err != nil {

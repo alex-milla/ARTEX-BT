@@ -50,6 +50,7 @@ func TestExecTimeoutStopsSiblingsButPreservesOtherTask(t *testing.T) {
 				}
 			}
 		case p == "/exec/timeout/start":
+			time.Sleep(20 * time.Millisecond)
 			w.WriteHeader(http.StatusOK)
 		case p == "/exec/sibling/json":
 			http.Error(w, "worker removed", http.StatusNotFound)
@@ -72,7 +73,7 @@ func TestExecTimeoutStopsSiblingsButPreservesOtherTask(t *testing.T) {
 	b := newFakeDockerBackend(t, f)
 	a := seedTask(b, "a", "worker-a", "proxy-a", "net-a")
 	other := seedTask(b, "b", "worker-b", "proxy-b", "net-b")
-	a.scopeHash = scopeFingerprint(nil, nil)
+	a.scopeHash = scopeFingerprint(nil, nil, nil)
 	other.scopeHash = a.scopeHash
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -89,7 +90,7 @@ func TestExecTimeoutStopsSiblingsButPreservesOtherTask(t *testing.T) {
 	waitSignal(t, ctx, siblingStarted)
 	go run("b", "other", otherDone)
 	waitSignal(t, ctx, otherStarted)
-	res, err := b.Exec(ctx, "a", ExecRequest{Argv: []string{"timeout"}, TimeoutMS: 1000})
+	res, err := b.Exec(ctx, "a", ExecRequest{Argv: []string{"timeout"}, TimeoutMS: 10})
 	if err != nil || !res.TimedOut {
 		t.Fatalf("timeout response=%+v err=%v", res, err)
 	}
@@ -163,7 +164,7 @@ func TestEnsureTaskDoesNotRecreateDuringDelete(t *testing.T) {
 	})
 	b := newFakeDockerBackend(t, f)
 	tc := seedTask(b, "t1", "worker-1", "proxy-1", "net-1")
-	tc.scopeHash = scopeFingerprint(nil, nil)
+	tc.scopeHash = scopeFingerprint(nil, nil, nil)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	var releaseOnce sync.Once
@@ -173,7 +174,7 @@ func TestEnsureTaskDoesNotRecreateDuringDelete(t *testing.T) {
 	go func() { deleteDone <- b.Delete(ctx, "t1") }()
 	waitSignal(t, ctx, deleting)
 	ensureDone := make(chan error, 1)
-	go func() { _, err := b.ensureTask(ctx, "t1", nil, nil); ensureDone <- err }()
+	go func() { _, err := b.ensureTask(ctx, "t1", nil, nil, nil); ensureDone <- err }()
 	select {
 	case <-creationAttempt:
 		t.Fatal("ensureTask contacted Docker while Delete held the worker")

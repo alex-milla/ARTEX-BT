@@ -5,7 +5,9 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"fmt"
 	"io/fs"
+	"maps"
 	"net/url"
 	"strings"
 	"testing"
@@ -87,9 +89,7 @@ func withEmbedded(t *testing.T, extra fstest.MapFS) fstest.MapFS {
 		}
 		out[name] = &fstest.MapFile{Data: content}
 	}
-	for name, f := range extra {
-		out[name] = f
-	}
+	maps.Copy(out, extra)
 	return out
 }
 
@@ -124,7 +124,7 @@ func readApplied(t *testing.T, d *DB) []appliedMigration {
 // embedded migration is recorded with the SHA-256 of its file.
 func assertEmbeddedApplied(t *testing.T, d *DB) []appliedMigration {
 	t.Helper()
-	for _, table := range []string{"llm_records", "llm_usage", "llm_context", "traffic_tamper_hooks", "traffic_tamper_hook_versions", "chat_bridges", "chat_bridge_chats", "chat_bridge_approvals", "planner_progress"} {
+	for _, table := range []string{"llm_records", "llm_usage", "llm_context", "traffic_tamper_hooks", "traffic_tamper_hook_versions", "chat_bridges", "chat_bridge_chats", "chat_bridge_approvals", "planner_progress", "users", "user_identities", "user_sessions"} {
 		var exists bool
 		if err := d.QueryRow(`SELECT to_regclass($1) IS NOT NULL`, table).Scan(&exists); err != nil {
 			t.Fatal(err)
@@ -583,77 +583,82 @@ func TestChecksumVariants(t *testing.T) {
 }
 
 // An install created before upstream reserved 0018..0026 records the reports
-
-// migration as 0018_reports.sql. Open must renumber that row to 0027_reports.sql
-// and apply the backlog the rename exposes, instead of refusing the database.
+// migration as 0018_reports.sql; a newer install records it as 0027_reports.sql.
+// Open must renumber either row to 0033_reports.sql and apply the backlog the
+// rename exposes, instead of refusing the database.
 func TestRenumberedReportsMigrationUpgradesLegacyInstall(t *testing.T) {
-	dsn := scratchDSN(t, "renumbered")
-	reportsSQL, err := fs.ReadFile(migrationsFS(), "0027_reports.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	// The old layout: only the LLM records migrations plus reports as 0018.
-	legacy := withEmbedded(t, fstest.MapFS{"0018_reports.sql": {Data: reportsSQL}})
-	d, err := openWithMigrations(dsn, legacy)
-	if err != nil {
-		t.Fatalf("legacy Open: %v", err)
-	}
-	before := readApplied(t, d)
-	d.Close()
-	if len(before) != 3 || before[2].version != 18 || before[2].name != "0018_reports.sql" {
-		t.Fatalf("legacy schema_migrations = %+v, want versions 1, 2 and 18_reports", before)
-	}
+	for _, legacyVersion := range []int{18, 27} {
+		legacyName := fmt.Sprintf("%04d_reports.sql", legacyVersion)
+		t.Run(legacyName, func(t *testing.T) {
+			dsn := scratchDSN(t, "renumbered")
+			reportsSQL, err := fs.ReadFile(migrationsFS(), "0033_reports.sql")
+			if err != nil {
+				t.Fatal(err)
+			}
+			// The old layout: only the LLM records migrations plus reports under its old number.
+			legacy := withEmbedded(t, fstest.MapFS{legacyName: {Data: reportsSQL}})
+			d, err := openWithMigrations(dsn, legacy)
+			if err != nil {
+				t.Fatalf("legacy Open: %v", err)
+			}
+			before := readApplied(t, d)
+			d.Close()
+			if len(before) != 3 || before[2].version != legacyVersion || before[2].name != legacyName {
+				t.Fatalf("legacy schema_migrations = %+v, want versions 1, 2 and %s", before, legacyName)
+			}
 
-	// The new layout: upstream 0018..0026 plus the renumbered reports migration.
-	d, err = Open(dsn)
-	if err != nil {
-		t.Fatalf("Open after renumbering: %v", err)
-	}
-	applied := assertEmbeddedApplied(t, d)
-	if applied[0].version != 1 || applied[1].version != 2 {
-		t.Fatalf("early migrations changed: %+v", applied[:2])
-	}
-	var reportsRow *appliedMigration
-	for i := range applied {
-		if applied[i].name == "0027_reports.sql" {
-			reportsRow = &applied[i]
-		}
-		if applied[i].name == "0018_reports.sql" {
-			t.Errorf("legacy row 0018_reports.sql survived the upgrade")
-		}
-	}
-	if reportsRow == nil {
-		t.Fatalf("0027_reports.sql missing from schema_migrations: %+v", applied)
-	}
-	if reportsRow.version != 27 {
-		t.Errorf("reports migration version = %d, want 27", reportsRow.version)
-	}
-	if !reportsRow.appliedAt.Equal(before[2].appliedAt) {
-		t.Errorf("renumbering changed applied_at: %v -> %v", before[2].appliedAt, reportsRow.appliedAt)
-	}
-	// The reports table still exists with its rows: the rename never re-runs DDL.
-	var exists bool
-	if err := d.QueryRow(`SELECT to_regclass('reports') IS NOT NULL`).Scan(&exists); err != nil {
-		t.Fatal(err)
-	}
-	if !exists {
-		t.Error("reports table missing after the renumbered upgrade")
-	}
-	d.Close()
+			// The new layout: upstream 0027..0032 plus the renumbered reports migration.
+			d, err = Open(dsn)
+			if err != nil {
+				t.Fatalf("Open after renumbering: %v", err)
+			}
+			applied := assertEmbeddedApplied(t, d)
+			if applied[0].version != 1 || applied[1].version != 2 {
+				t.Fatalf("early migrations changed: %+v", applied[:2])
+			}
+			var reportsRow *appliedMigration
+			for i := range applied {
+				if applied[i].name == "0033_reports.sql" {
+					reportsRow = &applied[i]
+				}
+				if applied[i].name == legacyName {
+					t.Errorf("legacy row %s survived the upgrade", legacyName)
+				}
+			}
+			if reportsRow == nil {
+				t.Fatalf("0033_reports.sql missing from schema_migrations: %+v", applied)
+			}
+			if reportsRow.version != 33 {
+				t.Errorf("reports migration version = %d, want 33", reportsRow.version)
+			}
+			if !reportsRow.appliedAt.Equal(before[2].appliedAt) {
+				t.Errorf("renumbering changed applied_at: %v -> %v", before[2].appliedAt, reportsRow.appliedAt)
+			}
+			// The reports table still exists with its rows: the rename never re-runs DDL.
+			var exists bool
+			if err := d.QueryRow(`SELECT to_regclass('reports') IS NOT NULL`).Scan(&exists); err != nil {
+				t.Fatal(err)
+			}
+			if !exists {
+				t.Error("reports table missing after the renumbered upgrade")
+			}
+			d.Close()
 
-	// A second start is a no-op: the row is already where it belongs.
-	d, err = Open(dsn)
-	if err != nil {
-		t.Fatalf("second Open after renumbering: %v", err)
-	}
-	defer d.Close()
-	again := readApplied(t, d)
-	if len(again) != len(applied) {
-		t.Fatalf("reopen changed schema_migrations: %+v -> %+v", applied, again)
-	}
-	for i := range applied {
-		if again[i].version != applied[i].version || again[i].name != applied[i].name {
-			t.Errorf("reopen changed migration %d: %+v -> %+v", applied[i].version, applied[i], again[i])
-		}
+			// A second start is a no-op: the row is already where it belongs.
+			d, err = Open(dsn)
+			if err != nil {
+				t.Fatalf("second Open after renumbering: %v", err)
+			}
+			defer d.Close()
+			again := readApplied(t, d)
+			if len(again) != len(applied) {
+				t.Fatalf("reopen changed schema_migrations: %+v -> %+v", applied, again)
+			}
+			for i := range applied {
+				if again[i].version != applied[i].version || again[i].name != applied[i].name {
+					t.Errorf("reopen changed migration %d: %+v -> %+v", applied[i].version, applied[i], again[i])
+				}
+			}
+		})
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"maps"
 	"strings"
 )
 
@@ -110,8 +111,8 @@ const agentCredentialSource = "agent"
 // message: the operator block (task, goal nodes, the operator's own hints)
 // outside the envelope, the counters and the structured intent fields as plain
 // JSON, then the intent summaries, each derived field and the hints/credentials
-// of agent origin in their own frame. Pure: it reads only data and never modifies
-// it. Empty on a marshal error.
+// of agent origin in their own frame. A plain section with no field is left out.
+// Pure: it reads only data and never modifies it. Empty on a marshal error.
 func renderOverviewSections(data map[string]any, env dataEnvelope) string {
 	operator := map[string]any{}
 	rest := map[string]any{}
@@ -170,9 +171,7 @@ func renderOverviewSections(data map[string]any, env dataEnvelope) string {
 		framed := make([]map[string]any, 0, len(entries))
 		for _, m := range entries {
 			copied := make(map[string]any, len(m))
-			for key, v := range m {
-				copied[key] = v
-			}
+			maps.Copy(copied, m)
 			if sm, ok := copied["summary"]; ok {
 				entry := map[string]any{"id": copied["id"], "summary": sm}
 				for _, extra := range []string{"source_task_id", "inherited"} {
@@ -198,6 +197,9 @@ func renderOverviewSections(data map[string]any, env dataEnvelope) string {
 		{"\n\n[Operator (set by the operator: the task and its goal, the goal nodes, and the operator's own hints; these define the work)]:\n", operator},
 		{"\n\n[Counters, intents and coverage]:\n", rest},
 	} {
+		if len(sec.v) == 0 {
+			continue
+		}
 		js, err := json.Marshal(sec.v)
 		if err != nil {
 			return ""

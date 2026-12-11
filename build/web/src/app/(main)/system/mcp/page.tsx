@@ -2,6 +2,7 @@
 
 import * as React from "react";
 
+import { type Query, useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { PlusIcon, RefreshCwIcon, ServerIcon, Trash2Icon } from "lucide-react";
 import { toast } from "sonner";
 
@@ -17,68 +18,104 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { intlLocale, t } from "@/i18n";
 import { api } from "@/lib/api";
-import type { Agent, MCPServer, MCPTool } from "@/lib/types";
+import { refreshQueries, writeQueryData } from "@/lib/query/client";
+import { type ReadState, watchFreshRead } from "@/lib/query/fresh-read";
+import { queryKeys } from "@/lib/query/keys";
+import { retryToast, useReadState } from "@/lib/query/use-fresh-read";
+import { useQueryErrorToast } from "@/lib/query/use-query-error-toast";
+import type { MCPServer } from "@/lib/types";
 
-type Transport = "stdio" | "http" | "sse";
-type FormState = {
-  name: string;
-  transport: Transport;
-  command: string;
-  args: string;
-  url: string;
-  env: string;
-  insecure: boolean;
-  timeoutSeconds: string;
-};
-const emptyForm: FormState = {
-  name: "",
-  transport: "stdio",
-  command: "",
-  args: "",
-  url: "",
-  env: "",
-  insecure: false,
-  timeoutSeconds: "",
-};
+import { type FormState, initialMCPPageState, type MCPEditorTab, mcpPageReducer } from "./_state/mcp-page.reducer";
+
+const VISIBILITY_TOAST = "mcp-visibility-failed";
 
 export default function MCPPage() {
-  const [servers, setServers] = React.useState<MCPServer[]>([]);
-  const [agents, setAgents] = React.useState<Agent[]>([]);
-  const [visibility, setVisibility] = React.useState<Record<number, string[]>>({});
+  const [state, dispatch] = React.useReducer(mcpPageReducer, initialMCPPageState);
+  const { open, editing, tab, form } = state.editor; // editing null = add mode
 
-  const [open, setOpen] = React.useState(false);
-  const [editing, setEditing] = React.useState<MCPServer | null>(null); // null = add mode
-  const [tab, setTab] = React.useState<"config" | "tools">("config");
-  const [form, setForm] = React.useState<FormState>(emptyForm);
-  const [saving, setSaving] = React.useState(false);
-  const [tools, setTools] = React.useState<MCPTool[]>([]);
-  const [toolsLoading, setToolsLoading] = React.useState(false);
-  const [refreshing, setRefreshing] = React.useState(false);
-
-  const load = React.useCallback(() => {
-    api
-      .agents()
-      .then(setAgents)
-      .catch((error) => console.error("Failed to load agents for MCP server visibility:", error));
-    api
-      .mcpServers()
-      .then((ss) => {
-        setServers(ss);
-        ss.forEach((s) => {
-          void api
-            .resourceVisibility("mcp", s.id)
-            .then((ids) => setVisibility((v) => ({ ...v, [s.id]: ids })))
-            .catch((error) => console.error(`Failed to load visibility for MCP server ${s.id}:`, error));
-        });
-      })
-      .catch((error) => console.error("Failed to load MCP servers:", error));
-  }, []);
+  const queryClient = useQueryClient();
+  const agentsQuery = useQuery({ queryKey: queryKeys.agents(), queryFn: api.agents });
+  const agents = agentsQuery.data ?? [];
+  useQueryErrorToast(agentsQuery, (message) => t("Load failed: {error}", { error: message }));
+  const serversQuery = useQuery({ queryKey: queryKeys.mcpServers(), queryFn: api.mcpServers });
+  const servers = serversQuery.data ?? [];
+  const serversRead = useReadState(queryKeys.mcpServers());
+  const serversFresh = serversRead.fresh;
+  const visibilityQueries = useQueries({
+    queries: servers.map((s) => ({
+      queryKey: queryKeys.resourceVisibility("mcp", s.id),
+      queryFn: () => api.resourceVisibility("mcp", s.id),
+    })),
+  });
+  const visibility: Record<number, string[]> = {};
+  servers.forEach((s, i) => {
+    visibility[s.id] = visibilityQueries[i]?.data ?? [];
+  });
+  const [visibilityRead, setVisibilityRead] = React.useState<Record<number, ReadState>>({});
+  const [visibilityFailed, setVisibilityFailed] = React.useState<Record<number, string>>({});
   React.useEffect(() => {
-    load();
-  }, [load]);
+    const watch = watchFreshRead(
+      queryClient,
+      queryKeys.resourceVisibilityOf("mcp"),
+      {
+        onChange: (key, read) => {
+          const id = Number(key[2]);
+          setVisibilityRead((current) => ({ ...current, [id]: read }));
+          if (read.fresh) {
+            setVisibilityFailed((current) =>
+              Object.fromEntries(Object.entries(current).filter(([k]) => Number(k) !== id)),
+            );
+          }
+        },
+        onFailed: (key, error) => setVisibilityFailed((current) => ({ ...current, [Number(key[2])]: error.message })),
+      },
+      { exact: false },
+    );
+    return () => {
+      watch.stop();
+      toast.dismiss(VISIBILITY_TOAST);
+    };
+  }, [queryClient]);
+  const failedServers = servers.filter((s) => visibilityFailed[s.id] !== undefined);
+  const failedIds = failedServers.map((s) => s.id).join(",");
+  const visibilityFailure = failedServers.map((s) => `${s.name}: ${visibilityFailed[s.id]}`).join("; ");
+  React.useEffect(() => {
+    if (!visibilityFailure) {
+      toast.dismiss(VISIBILITY_TOAST);
+      return;
+    }
+    const failed = {
+      queryKey: queryKeys.resourceVisibilityOf("mcp"),
+      predicate: (query: Query) => failedIds.split(",").includes(String(query.queryKey[2])),
+    };
+    retryToast(VISIBILITY_TOAST, visibilityFailure, async () => {
+      await queryClient.cancelQueries(failed);
+      await queryClient.refetchQueries(failed);
+    });
+  }, [visibilityFailure, failedIds, queryClient]);
+  const toolsQuery = useQuery({
+    queryKey: queryKeys.mcpTools(editing?.id ?? 0),
+    queryFn: () => api.mcpTools(editing?.id ?? 0),
+    enabled: open && editing !== null,
+  });
+  useQueryErrorToast(toolsQuery, (message) => t("Load failed: {error}", { error: message }));
+  const tools = editing ? (toolsQuery.data ?? []) : [];
+  const toolsLoading = editing !== null && toolsQuery.isPending;
+
+  const reload = () => {
+    void refreshQueries(queryClient, { queryKey: queryKeys.agents() });
+    void refreshQueries(queryClient, { queryKey: queryKeys.mcpServers() });
+    void refreshQueries(queryClient, { queryKey: queryKeys.resourceVisibilityOf("mcp") });
+  };
+
+  const draft = React.useRef<FormState | null>(null);
+  React.useEffect(() => {
+    if (open && !editing) draft.current = form;
+  }, [open, editing, form]);
 
   function setF(patch: Partial<FormState>) {
-    setForm((f) => ({ ...f, ...patch }));
+    if (!editing) draft.current = { ...form, ...patch };
+    dispatch({ type: "formFieldChanged", patch });
   }
 
   function parseEnv(text: string): Record<string, string> {
@@ -101,42 +138,44 @@ export default function MCPPage() {
   }
 
   function openAdd() {
-    setEditing(null);
-    setForm(emptyForm);
-    setTools([]);
-    setTab("config");
-    setOpen(true);
+    dispatch({ type: "newServerOpened" });
+    if (draft.current) dispatch({ type: "formFieldChanged", patch: draft.current });
   }
 
   function openEdit(s: MCPServer) {
-    setEditing(s);
-    setForm({
-      name: s.name,
-      transport: s.transport,
-      command: s.command ?? "",
-      args: (s.args ?? []).join(" "),
-      url: s.url ?? "",
-      env: envToText(s.env),
-      insecure: s.insecure ?? false,
-      timeoutSeconds: s.timeout_seconds ? String(s.timeout_seconds) : "",
+    if (!serversFresh) return;
+    dispatch({
+      type: "editServerOpened",
+      server: s,
+      form: {
+        name: s.name,
+        transport: s.transport,
+        command: s.command ?? "",
+        args: (s.args ?? []).join(" "),
+        url: s.url ?? "",
+        env: envToText(s.env),
+        insecure: s.insecure ?? false,
+        timeoutSeconds: s.timeout_seconds ? String(s.timeout_seconds) : "",
+      },
     });
-    setTab("config");
-    setOpen(true);
-    void loadTools(s.id);
   }
 
-  async function loadTools(id: number) {
-    setToolsLoading(true);
-    try {
-      setTools(await api.mcpTools(id));
-    } catch {
-      setTools([]);
-    } finally {
-      setToolsLoading(false);
-    }
-  }
+  const save = useMutation({
+    mutationFn: (server: Parameters<typeof api.saveMcpServer>[0]) => api.saveMcpServer(server),
+    gcTime: 0,
+    onSettled: () => {
+      save.reset();
+    },
+    onSuccess: (_, server) => {
+      toast.success(server.id !== undefined ? t("Saved") : t("MCP server added"));
+      if (server.id === undefined) draft.current = null;
+      if (server.id === undefined) dispatch({ type: "editorChanged", patch: { open: false } });
+      reload();
+    },
+    onError: (e) => toast.error(t("Save failed: {error}", { error: e.message })),
+  });
 
-  async function saveForm() {
+  function saveForm() {
     if (!form.name.trim()) {
       toast.error(t("Please fill in the name"));
       return;
@@ -149,81 +188,73 @@ export default function MCPPage() {
       toast.error(t("Please fill in the remote URL"));
       return;
     }
-    setSaving(true);
-    try {
-      const base =
-        form.transport !== "stdio"
-          ? {
-              transport: form.transport,
-              url: form.url.trim(),
-              command: "",
-              args: [] as string[],
-              env: parseEnv(form.env), // in remote mode env holds request headers
-              insecure: form.insecure,
-              ...(Number.isFinite(Number(form.timeoutSeconds)) && Number(form.timeoutSeconds) > 0
-                ? { timeout_seconds: Number(form.timeoutSeconds) }
-                : {}),
-            }
-          : {
-              transport: "stdio" as const,
-              command: form.command.trim(),
-              args: form.args.trim() ? form.args.trim().split(/\s+/) : [],
-              env: parseEnv(form.env),
-              insecure: false,
-            };
-      await api.saveMcpServer({
-        ...(editing ? { id: editing.id } : {}),
-        name: form.name.trim(),
-        enabled: editing ? editing.enabled : true,
-        ...base,
-      });
-      toast.success(editing ? t("Saved") : t("MCP server added"));
-      if (!editing) setOpen(false);
-      load();
-    } catch (e) {
-      toast.error(t("Save failed: {error}", { error: (e as Error).message }));
-    } finally {
-      setSaving(false);
-    }
+    const current = editing ? servers.find((s) => s.id === editing.id) : undefined;
+    if (editing && (!serversFresh || !current)) return;
+    const base =
+      form.transport !== "stdio"
+        ? {
+            transport: form.transport,
+            url: form.url.trim(),
+            command: "",
+            args: [] as string[],
+            env: parseEnv(form.env), // in remote mode env holds request headers
+            insecure: form.insecure,
+            ...(Number.isFinite(Number(form.timeoutSeconds)) && Number(form.timeoutSeconds) > 0
+              ? { timeout_seconds: Number(form.timeoutSeconds) }
+              : {}),
+          }
+        : {
+            transport: "stdio" as const,
+            command: form.command.trim(),
+            args: form.args.trim() ? form.args.trim().split(/\s+/) : [],
+            env: parseEnv(form.env),
+            insecure: false,
+          };
+    save.mutate({
+      ...(editing ? { id: editing.id } : {}),
+      name: form.name.trim(),
+      enabled: current ? current.enabled : true,
+      ...base,
+    });
   }
 
-  async function refreshTools() {
-    if (!editing) return;
-    setRefreshing(true);
-    try {
-      const found = await api.refreshMcpServer(editing.id);
-      setTools(found);
+  const refresh = useMutation({
+    mutationFn: (id: number) => api.refreshMcpServer(id),
+    onSuccess: (found, id) => {
+      void writeQueryData(queryClient, queryKeys.mcpTools(id), found);
       toast.success(t("Found {count} tools", { count: found.length }));
-      load();
-    } catch (e) {
-      toast.error(t("Refresh failed: {error}", { error: (e as Error).message }));
-    } finally {
-      setRefreshing(false);
-    }
-  }
+      reload();
+    },
+    onError: (e) => toast.error(t("Refresh failed: {error}", { error: e.message })),
+  });
 
   async function removeServer(s: MCPServer) {
+    if (!serversRead.seen) return;
     try {
       await api.deleteMcpServer(s.id);
       toast.success(t("Deleted: {name}", { name: s.name }));
-      setOpen(false);
-      load();
+      dispatch({ type: "editorChanged", patch: { open: false } });
+      reload();
     } catch (e) {
       toast.error(t("Delete failed: {error}", { error: (e as Error).message }));
     }
   }
 
   async function toggleEnabled(s: MCPServer) {
+    if (!serversFresh) return;
     try {
       await api.saveMcpServer({ ...s, enabled: !s.enabled });
-      load();
+      reload();
     } catch (e) {
       toast.error(t("Operation failed: {error}", { error: (e as Error).message }));
     }
   }
 
+  const canToggleVisibility = (serverId: number, on: boolean) =>
+    on ? !!visibilityRead[serverId]?.seen : !!visibilityRead[serverId]?.fresh && serversFresh;
   async function toggleVisibility(serverId: number, agentId: string, agentName: string) {
     const on = (visibility[serverId] ?? []).includes(agentId);
+    if (!canToggleVisibility(serverId, on)) return;
     try {
       await api.toggleVisibility(agentId, "mcp", serverId, !on);
       toast.success(
@@ -231,7 +262,7 @@ export default function MCPPage() {
           ? t('Revoked visibility from "{agent}"', { agent: agentName })
           : t('Granted visibility to "{agent}"', { agent: agentName }),
       );
-      load();
+      reload();
     } catch (e) {
       toast.error(t("Operation failed: {error}", { error: (e as Error).message }));
     }
@@ -350,8 +381,13 @@ export default function MCPPage() {
       <div className="flex flex-col gap-3 py-4">
         <div className="flex items-center justify-between">
           <span className="text-muted-foreground text-sm">{t("{count} tools", { count: tools.length })}</span>
-          <Button size="sm" variant="outline" disabled={refreshing} onClick={refreshTools}>
-            <RefreshCwIcon className={refreshing ? "animate-spin" : ""} /> {t("Refresh")}
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={refresh.isPending}
+            onClick={() => editing && refresh.mutate(editing.id)}
+          >
+            <RefreshCwIcon className={refresh.isPending ? "animate-spin" : ""} /> {t("Refresh")}
           </Button>
         </div>
         {toolsLoading ? (
@@ -400,17 +436,36 @@ export default function MCPPage() {
             }}
             className="hover:border-primary/60 cursor-pointer gap-3 transition hover:shadow-sm"
           >
-            <CardHeader>
-              <div className="flex items-center gap-2">
+            <CardHeader className="gap-2">
+              <div className="flex min-w-0 items-center gap-2">
                 <ServerIcon className="text-muted-foreground size-4 shrink-0" />
                 <CardTitle className="truncate text-base">{s.name}</CardTitle>
+                <div className="ml-auto flex shrink-0 items-center gap-2" data-card-click-ignore>
+                  <Switch
+                    checked={s.enabled}
+                    disabled={!serversFresh}
+                    onCheckedChange={() => toggleEnabled(s)}
+                    aria-label={t("Enable")}
+                  />
+                  <Button
+                    size="icon"
+                    variant="outline"
+                    aria-label={t("Delete")}
+                    disabled={!serversRead.seen}
+                    onClick={() => removeServer(s)}
+                  >
+                    <Trash2Icon className="text-destructive" />
+                  </Button>
+                </div>
+              </div>
+              <div className="flex min-w-0 flex-wrap items-center gap-2">
                 <Badge variant="outline" className="uppercase" lang="en">
                   {s.transport}
                 </Badge>
                 {s.last_connect_ok === false ? (
                   <Badge
                     variant="destructive"
-                    className="max-w-55 truncate font-normal"
+                    className="max-w-full truncate font-normal"
                     title={s.last_connect_err ?? t("connect failed")}
                   >
                     {t("down: {error}", {
@@ -428,12 +483,6 @@ export default function MCPPage() {
                     {t("not connected yet")}
                   </Badge>
                 )}
-                <div className="ml-auto flex items-center gap-2" data-card-click-ignore>
-                  <Switch checked={s.enabled} onCheckedChange={() => toggleEnabled(s)} aria-label={t("Enable")} />
-                  <Button size="icon" variant="outline" aria-label={t("Delete")} onClick={() => removeServer(s)}>
-                    <Trash2Icon className="text-destructive" />
-                  </Button>
-                </div>
               </div>
             </CardHeader>
             <CardContent className="grid gap-3">
@@ -450,6 +499,7 @@ export default function MCPPage() {
                       <Checkbox
                         aria-label={a.name}
                         checked={(visibility[s.id] ?? []).includes(a.id)}
+                        disabled={!canToggleVisibility(s.id, (visibility[s.id] ?? []).includes(a.id))}
                         onCheckedChange={() => toggleVisibility(s.id, a.id, a.name)}
                       />
                       {a.name}
@@ -462,7 +512,7 @@ export default function MCPPage() {
         ))}
       </div>
 
-      <Sheet open={open} onOpenChange={setOpen}>
+      <Sheet open={open} onOpenChange={(next) => dispatch({ type: "editorChanged", patch: { open: next } })}>
         <SheetContent side="right" className="w-full data-[side=right]:sm:max-w-lg">
           <SheetHeader>
             <SheetTitle>{editing ? editing.name : t("Add MCP server")}</SheetTitle>
@@ -472,7 +522,7 @@ export default function MCPPage() {
           {editing ? (
             <Tabs
               value={tab}
-              onValueChange={(v) => setTab(v as "config" | "tools")}
+              onValueChange={(v) => dispatch({ type: "editorChanged", patch: { tab: v as MCPEditorTab } })}
               className="flex min-h-0 flex-1 flex-col px-4"
             >
               <TabsList>
@@ -484,7 +534,7 @@ export default function MCPPage() {
               <TabsContent value="config" className="min-h-0 flex-1 overflow-y-auto">
                 {renderForm()}
                 <div className="flex gap-2 pt-2 pb-6">
-                  <Button onClick={saveForm} disabled={saving}>
+                  <Button onClick={saveForm} disabled={save.isPending || (editing !== null && !serversFresh)}>
                     {t("Save")}
                   </Button>
                 </div>
@@ -497,7 +547,7 @@ export default function MCPPage() {
             <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-4">
               {renderForm()}
               <div className="pt-2 pb-6">
-                <Button onClick={saveForm} disabled={saving}>
+                <Button onClick={saveForm} disabled={save.isPending || (editing !== null && !serversFresh)}>
                   <PlusIcon /> {t("Add")}
                 </Button>
               </div>

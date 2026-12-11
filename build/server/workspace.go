@@ -188,8 +188,10 @@ func (s *Server) wsResolveConfined(rel string) (confinedPath, bool) {
 // workspaceDeniedPrefixes are platform-internal subtrees under the data dir
 // that the workspace file manager must not expose. traffic/_ca holds the
 // capture proxy CA private key; traffic/_index holds the SQLite exchange index;
-// traffic/_blobs holds the captured bodies the index refers to by hash.
-var workspaceDeniedPrefixes = []string{"traffic/_ca", "traffic/_index", "traffic/_blobs", "archives"}
+// traffic/_blobs holds the captured bodies the index refers to by hash;
+// archives holds task archives; egress-audit holds proxy audit logs, the
+// runner-owned resolver file, and capture CA certificates.
+var workspaceDeniedPrefixes = []string{"traffic/_ca", "traffic/_index", "traffic/_blobs", "archives", "egress-audit"}
 
 // workspacePathDenied reports whether realPath lands in a platform-internal
 // subtree. It compares the canonicalized path relative to the real root, so a
@@ -701,24 +703,6 @@ func (s *Server) wsUpload(w http.ResponseWriter, r *http.Request) {
 		saved++
 	}
 	writeJSON(w, 200, map[string]any{"uploaded": saved})
-}
-
-// refuseUploadSymlink rejects a destination that is already a symlink. os.Create
-// follows one, including a dangling link that Stat reports as missing, so an
-// agent that can write the uploads directory could aim the server's write at
-// another path. Lstat sees the link itself.
-func refuseUploadSymlink(dest string) error {
-	fi, err := os.Lstat(dest)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil
-		}
-		return err
-	}
-	if fi.Mode()&os.ModeSymlink != 0 {
-		return fmt.Errorf("refusing to write through a symlink")
-	}
-	return nil
 }
 
 // sanitizeFilename strips characters unsafe for a Content-Disposition filename token.

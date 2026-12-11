@@ -98,12 +98,12 @@ var (
 	colHookSource      = secretColumn{"traffic_tamper_hooks", "source", false, ""}
 	colHookVerMatchers = secretColumn{"traffic_tamper_hook_versions", "matchers", true, ""}
 	colHookVerSource   = secretColumn{"traffic_tamper_hook_versions", "source", false, ""}
-	secretColumns      = append([]secretColumn{colLLMKey, colLLMProxy, colLLMHeaders, colMCPEnv, colCredPass, colNotifConfig, colChatBridgeConfig, colToolExec, colEvReqHead, colEvRespHead, colRewriteMatchers, colRewriteActions, colHookMatchers, colHookSource, colHookVerMatchers, colHookVerSource}, secretSettingColumns()...)
+	secretColumns      = append([]secretColumn{colLLMKey, colLLMProxy, colLLMHeaders, colMCPEnv, colCredPass, colNotifConfig, colChatBridgeConfig, colToolExec, colEvReqHead, colEvRespHead, colRewriteMatchers, colRewriteActions, colHookMatchers, colHookSource, colHookVerMatchers, colHookVerSource, colProxyPoolAddress}, secretSettingColumns()...)
 )
 
 // secretSettingKeys are the settings stored encrypted, AAD "settings.<key>".
 // Every other setting stays in clear.
-var secretSettingKeys = []string{"brave_search_api_key", "tavily_search_api_key", "keenable_search_api_key", "web_search_proxy", "global_proxy", "update_github_token"}
+var secretSettingKeys = []string{"dnslog_config", "brave_search_api_key", "tavily_search_api_key", "keenable_search_api_key", "web_search_proxy", "global_proxy", "update_github_token"}
 
 func secretSettingColumns() []secretColumn {
 	out := make([]secretColumn, 0, len(secretSettingKeys))
@@ -124,7 +124,13 @@ func secretSetting(key string) (secretColumn, bool) {
 	return secretColumn{}, false
 }
 
-type secretBox struct{ aead cipher.AEAD }
+// secretBox seals and opens secrets with one key, and carries the keys derived
+// from it, so a box can never be installed without them.
+type secretBox struct {
+	aead cipher.AEAD
+	// proxyPoolHashKey keys the proxy pool's address uniqueness hash.
+	proxyPoolHashKey []byte
+}
 
 var activeSecretBox atomic.Pointer[secretBox]
 
@@ -157,7 +163,7 @@ func newSecretBox(key []byte) (*secretBox, error) { // key: 32 bytes, see parseS
 		return nil, err
 	}
 	aead, err := cipher.NewGCM(block)
-	return &secretBox{aead}, err
+	return &secretBox{aead: aead, proxyPoolHashKey: deriveSubKey(key, proxyPoolHashDomain)}, err
 }
 
 func isEncrypted(v string) bool { return strings.HasPrefix(v, secretPrefix) }
@@ -504,12 +510,24 @@ func (d *DB) RotateSecretKey(ctx context.Context, oldKey, newKey []byte, invalid
 	if err != nil {
 		return 0, 0, fmt.Errorf("new secret key: %w", err)
 	}
+	// Held until the new box is published: a pool write in this process
+	// waits for it, so it never seals or hashes under the old key after the
+	// rotation commits (see proxyPoolTx).
+	proxyPoolKeyMu.Lock()
+	defer proxyPoolKeyMu.Unlock()
 	err = withSchemaMigrationLock(ctx, d.DB, func(conn *sql.Conn) error {
 		tx, err := conn.BeginTx(ctx, nil)
 		if err != nil {
 			return err
 		}
 		defer tx.Rollback() //nolint:errcheck
+
+		// Hold off proxy pool writers from before the addresses are sealed
+		// again until commit: the uniqueness hashes are rehashed below, and a
+		// write in between would be sealed or hashed under the old key.
+		if _, err := tx.ExecContext(ctx, `LOCK TABLE proxy_pool IN SHARE ROW EXCLUSIVE MODE`); err != nil {
+			return fmt.Errorf("lock proxy_pool: %w", err)
+		}
 
 		for _, c := range secretColumns {
 			type rowUpdate struct {
@@ -569,6 +587,12 @@ func (d *DB) RotateSecretKey(ctx context.Context, oldKey, newKey []byte, invalid
 			}
 		}
 
+		// The proxy pool's uniqueness hashes are keyed too: recompute them
+		// under the new key in the same transaction.
+		if err := rehashProxyPool(ctx, tx, newBox); err != nil {
+			return err
+		}
+
 		if invalidateSessions {
 			var rawVer string
 			var cur int64
@@ -582,6 +606,11 @@ func (d *DB) RotateSecretKey(ctx context.Context, oldKey, newKey []byte, invalid
 			newPwdVersion = cur + 1
 			if _, err := tx.ExecContext(ctx, `INSERT INTO settings(key, value) VALUES ('auth.password_version', $1) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value`, fmt.Sprintf("%d", newPwdVersion)); err != nil {
 				return fmt.Errorf("bump auth.password_version: %w", err)
+			}
+			// The version bump already rejects every token; this also marks
+			// the session rows revoked, so they read as signed out.
+			if _, err := tx.ExecContext(ctx, `UPDATE user_sessions SET revoked_at=now() WHERE revoked_at IS NULL`); err != nil {
+				return fmt.Errorf("revoke sessions: %w", err)
 			}
 		}
 
