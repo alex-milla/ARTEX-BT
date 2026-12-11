@@ -2,6 +2,35 @@
 
 All notable changes to this project are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.0.15.1-BT] - 2026-12-12
+
+A runaway loop wrote 48M identical rows into `server_logs`, and PostgreSQL's own log grew to 34 GB, until the server disk was full. This release bounds both and gives the operator the tools to reclaim space.
+
+### Added
+
+- **Disk & Storage card** (System → System Update): disk total/used/free with a
+  usage bar, the database size (including `server_logs`), update backups and
+  staging, the data directory (traffic, tasks, sessions, archives, evidence) and
+  the host's PostgreSQL/journal logs, plus one-click cleanups.
+- **Storage API**: `GET /api/system/storage`, `PUT /api/system/storage/config`
+  (`server_logs_retention_days`, `server_logs_max_rows`) and
+  `POST /api/system/storage/cleanup` (`server_logs` with an optional `all`,
+  `update_backups` with `keep`, `update_tmp`, `traffic`).
+- **Configurable `server_logs` retention**, applied at startup and hourly
+  (default 7 days and 200k rows; 0 disables one limit), and a `VACUUM FULL`
+  after a cleanup so the space returns to the filesystem at once.
+
+### Fixed
+
+- **A side-question checkpoint no longer retries forever.** A snapshot that fails
+  to save is retried at most three times, and dropped at once on a data or
+  integrity error (such as 22P05), with a single log line instead of millions.
+- **The log sink bounds `server_logs` on its own.** Identical consecutive lines
+  are collapsed after 20 repeats (with a suppressed-lines summary) and the table
+  is pruned to 200k rows every 5,000 writes, so no loop can fill the disk again.
+- **`SaveSideSnapshot` already strips the NUL escapes jsonb rejects** (upstream
+  fix carried by this release), so the 22P05 error that started the loop is gone.
+
 ## [0.0.15-BT] - 2026-12-11
 
 Upstream integration: the 770 commits of `BaaRai/ARTEX` after `v0.7.1` (through

@@ -55,6 +55,7 @@ type Server struct {
 	ctx           context.Context
 
 	skillDir string // root directory for skill subdirectories
+	dataDir  string // runtime data directory (traffic, tasks, sessions, archives)
 	jwtKey   []byte // HS256 signing key loaded from / generated into keyDir/jwt.key
 
 	scrubSecrets bool // drop ARTEX_PG_DSN and the API keys from the environment once read (binary only)
@@ -223,7 +224,7 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 	if err != nil {
 		log.Fatalf("[auth] JWT key: %v", err)
 	}
-	s := &Server{m: m, engine: NewEngine(m), ctx: ctx, skillDir: skillDir, jwtKey: key, chatBusy: map[string]bool{},
+	s := &Server{m: m, engine: NewEngine(m), ctx: ctx, skillDir: skillDir, dataDir: dataDir, jwtKey: key, chatBusy: map[string]bool{},
 		chatCancel: map[string]context.CancelCauseFunc{}, triggerQ: map[string][]triggeredRun{},
 		triggerActive: map[string]int{}, triggerCfg: map[string]triggerBehavior{},
 		profChatAgents: map[int64]*agent.ChatAgent{},
@@ -339,6 +340,7 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		}
 		go s.evidenceStore().RunGC(s.ctx)
 		go s.runTrafficRetention(s.ctx)
+		go s.runStorageMaintenance(s.ctx)
 		s.seedPythonInterpreter()     // custom script tool: detect the python interpreter at boot and store it (only when empty)
 		go newScheduler(s).Run(s.ctx) // P3 trigger scheduling (scheduled/finding/goal events), custom agents only
 		// Vulnerability IM push delivery engine. Sits beside the Scheduler but independent: push latency demands (3s)
@@ -1019,6 +1021,9 @@ func (s *Server) apiRoutes() *apiMux {
 	s.handle(mux, "POST /api/system/update/check", perm.Authenticated, s.updateCheck)
 	s.handle(mux, "POST /api/system/update/install", perm.Authenticated, s.updateInstall)
 	s.handle(mux, "POST /api/system/update/restore", perm.Authenticated, s.updateRestore)
+	s.handle(mux, "GET /api/system/storage", perm.Authenticated, s.getStorageStatus)
+	s.handle(mux, "PUT /api/system/storage/config", perm.Authenticated, s.putStorageConfig)
+	s.handle(mux, "POST /api/system/storage/cleanup", perm.Authenticated, s.postStorageCleanup)
 	// Vulnerability IM push. Channels are "multi-instance + per-instance filter rules" resources, so they get their own group of
 	// REST endpoints instead of being stuffed into the flat /api/settings key-value store.
 	s.handle(mux, "GET /api/notify/meta", perm.Authenticated, s.notifyMeta)

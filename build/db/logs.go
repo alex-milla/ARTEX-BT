@@ -55,3 +55,69 @@ func (d *DB) logsOldestFirst(q string, args ...any) ([]*DBLog, error) {
 	slices.Reverse(out)
 	return out, nil
 }
+
+// ServerLogStats is the row count and on-disk size of the persisted log table.
+// The table is pure history (the console log page), so it can be pruned freely.
+type ServerLogStats struct {
+	Rows      int64
+	SizeBytes int64
+}
+
+// ServerLogStats reports how many rows server_logs holds and how much disk the
+// table (with its indexes and TOAST) takes.
+func (d *DB) ServerLogStats(ctx context.Context) (ServerLogStats, error) {
+	var st ServerLogStats
+	err := d.QueryRowContext(ctx,
+		`SELECT count(*), pg_total_relation_size('server_logs') FROM server_logs`,
+	).Scan(&st.Rows, &st.SizeBytes)
+	return st, err
+}
+
+// PruneServerLogs deletes old log rows and returns how many were removed.
+// keep > 0 keeps only the newest keep rows by id; a zero olderThan imposes no
+// age limit. A zero keep and a zero olderThan delete nothing. It deletes in
+// batches so a large table (48M rows once) makes progress under a deadline
+// instead of holding one long statement.
+func (d *DB) PruneServerLogs(ctx context.Context, keep int, olderThan time.Time) (int64, error) {
+	if keep <= 0 && olderThan.IsZero() {
+		return 0, nil
+	}
+	age := sql.NullTime{Time: olderThan, Valid: !olderThan.IsZero()}
+	var total int64
+	for {
+		res, err := d.ExecContext(ctx, `
+			DELETE FROM server_logs
+			 WHERE id IN (
+			     SELECT id FROM server_logs
+			      WHERE ($1 > 0 AND id <= COALESCE((SELECT max(id) FROM server_logs), 0) - $1)
+			         OR ($2::timestamptz IS NOT NULL AND created_at < $2)
+			      ORDER BY id
+			      LIMIT 50000)`, keep, age)
+		if err != nil {
+			return total, err
+		}
+		n, _ := res.RowsAffected()
+		total += n
+		if n == 0 {
+			return total, nil
+		}
+		if err := ctx.Err(); err != nil {
+			return total, err
+		}
+	}
+}
+
+// TruncateServerLogs empties the log table and returns its identity to 1, which
+// gives all its disk space back to the operating system at once.
+func (d *DB) TruncateServerLogs(ctx context.Context) error {
+	_, err := d.ExecContext(ctx, `TRUNCATE TABLE server_logs RESTART IDENTITY`)
+	return err
+}
+
+// CompactServerLogs rewrites the table to release the space a prune left
+// behind. VACUUM FULL takes an exclusive lock, so it must run outside a
+// transaction; it is only called from the operator-triggered cleanup.
+func (d *DB) CompactServerLogs(ctx context.Context) error {
+	_, err := d.ExecContext(ctx, `VACUUM FULL server_logs`)
+	return err
+}

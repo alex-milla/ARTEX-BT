@@ -2,7 +2,15 @@
 
 import * as React from "react";
 
-import { CheckCircle2Icon, DownloadIcon, RefreshCwIcon, RotateCcwIcon, SaveIcon, ShieldAlertIcon } from "lucide-react";
+import {
+  CheckCircle2Icon,
+  DownloadIcon,
+  RefreshCwIcon,
+  RotateCcwIcon,
+  SaveIcon,
+  ShieldAlertIcon,
+  Trash2Icon,
+} from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -13,7 +21,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { intlLocale, t } from "@/i18n";
 import { api } from "@/lib/api";
-import type { UpdateConfig, UpdateMode, UpdateStatus } from "@/lib/types";
+import { formatBytes } from "@/lib/format";
+import type { StorageStatus, UpdateConfig, UpdateMode, UpdateStatus } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 function fmtTime(value: string): string {
@@ -38,6 +47,10 @@ export default function SystemUpdatePage() {
   const [branch, setBranch] = React.useState("main");
   const [mode, setMode] = React.useState<UpdateMode>("release");
   const [token, setToken] = React.useState("");
+  const [storage, setStorage] = React.useState<StorageStatus | null>(null);
+  const [storageBusy, setStorageBusy] = React.useState(false);
+  const [logDays, setLogDays] = React.useState("7");
+  const [logRows, setLogRows] = React.useState("200000");
 
   // GET /api/system/update/status now refreshes GitHub on its own when there is
   // no cached check (or with ?refresh=1), mirroring the M4-CMS reference where
@@ -72,6 +85,55 @@ export default function SystemUpdatePage() {
   React.useEffect(() => {
     load();
   }, [load]);
+
+  const applyStorage = React.useCallback((s: StorageStatus) => {
+    setStorage(s);
+    setLogDays(String(s.settings.server_logs_retention_days));
+    setLogRows(String(s.settings.server_logs_max_rows));
+  }, []);
+
+  const loadStorage = React.useCallback(() => {
+    api
+      .storageStatus()
+      .then(applyStorage)
+      .catch((e: unknown) => toast.error(t("Failed to read storage: {error}", { error: (e as Error).message })));
+  }, [applyStorage]);
+
+  React.useEffect(() => {
+    loadStorage();
+  }, [loadStorage]);
+
+  const saveStorageConfig = () => {
+    setStorageBusy(true);
+    api
+      .storageConfig({
+        server_logs_retention_days: Number(logDays) || 0,
+        server_logs_max_rows: Number(logRows) || 0,
+      })
+      .then((s) => {
+        applyStorage(s);
+        toast.success(t("Storage settings saved"));
+      })
+      .catch((e: unknown) =>
+        toast.error(t("Failed to save storage settings: {error}", { error: (e as Error).message })),
+      )
+      .finally(() => setStorageBusy(false));
+  };
+
+  const cleanup = (action: string, opts: { keep?: number; all?: boolean } = {}, confirmMsg?: string) => {
+    if (confirmMsg && !window.confirm(confirmMsg)) return;
+    setStorageBusy(true);
+    api
+      .storageCleanup(action, opts)
+      .then((r) => {
+        setStorage(r.status);
+        const freed = Math.max(0, r.result.before_bytes - r.result.after_bytes);
+        toast.success(t("Cleanup done: {freed} freed", { freed: formatBytes(freed) }));
+        if (r.result.message) toast.warning(r.result.message);
+      })
+      .catch((e: unknown) => toast.error(t("Failed to clean up: {error}", { error: (e as Error).message })))
+      .finally(() => setStorageBusy(false));
+  };
 
   // While a job runs, poll the status endpoint for progress.
   React.useEffect(() => {
@@ -169,6 +231,13 @@ export default function SystemUpdatePage() {
   };
 
   const running = status?.job.state === "running";
+
+  const bytesRow = (label: string, value: number) => (
+    <div className="flex justify-between gap-4">
+      <span className="text-muted-foreground">{label}</span>
+      <span className="font-mono text-xs">{formatBytes(value)}</span>
+    </div>
+  );
 
   return (
     <div className="flex flex-1 flex-col gap-4 md:gap-6">
@@ -383,6 +452,134 @@ export default function SystemUpdatePage() {
               ))}
             </TableBody>
           </Table>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader className="flex-row flex-wrap items-center justify-between gap-3">
+          <div>
+            <CardTitle className="flex items-center gap-2 text-base">
+              <Trash2Icon className="size-4" /> {t("Disk & Storage")}
+            </CardTitle>
+            <CardDescription>{t("Space used by the install, the database and the data directory")}</CardDescription>
+          </div>
+          <Button variant="outline" size="sm" onClick={loadStorage} disabled={storageBusy}>
+            <RefreshCwIcon /> {t("Refresh")}
+          </Button>
+        </CardHeader>
+        <CardContent className="flex flex-col gap-4 text-sm">
+          {!storage && <p className="text-muted-foreground">{t("Loading…")}</p>}
+          {storage && (
+            <>
+              <div className="flex flex-col gap-1">
+                <div className="flex flex-wrap justify-between gap-2">
+                  <span className="font-medium">
+                    {t("{used} used of {total} ({pct}%)", {
+                      used: formatBytes(storage.disk.used_bytes),
+                      total: formatBytes(storage.disk.total_bytes),
+                      pct: storage.disk.used_percent.toFixed(1),
+                    })}
+                  </span>
+                  <span className="text-muted-foreground">
+                    {t("Free space")}: {formatBytes(storage.disk.free_bytes)}
+                  </span>
+                </div>
+                <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
+                  <div
+                    className={cn(
+                      "h-full",
+                      storage.disk.used_percent >= 90
+                        ? "bg-destructive"
+                        : storage.disk.used_percent >= 80
+                          ? "bg-amber-500"
+                          : "bg-emerald-500",
+                    )}
+                    style={{ width: `${Math.min(100, storage.disk.used_percent)}%` }}
+                  />
+                </div>
+                <span className="text-muted-foreground font-mono text-xs">{storage.disk.path}</span>
+                {storage.partial && (
+                  <span className="text-amber-600 text-xs dark:text-amber-400">
+                    {t("Disk read is partial: some sizes are a lower bound.")}
+                  </span>
+                )}
+              </div>
+
+              <div className="grid gap-x-6 gap-y-1 md:grid-cols-2">
+                <div className="flex flex-col gap-1">
+                  <span className="font-medium">{t("Database")}</span>
+                  {bytesRow(t("Database size"), storage.database.size_bytes)}
+                  {bytesRow(t("Server logs"), storage.database.server_logs_bytes)}
+                  <span className="text-muted-foreground text-xs">
+                    {t("Server logs rows")}: {storage.database.server_logs_rows.toLocaleString(intlLocale)}
+                  </span>
+                </div>
+                <div className="flex flex-col gap-1">
+                  <span className="font-medium">{t("Files")}</span>
+                  {bytesRow(t("Update backups"), storage.update.backups_bytes)}
+                  {bytesRow(t("Update temp"), storage.update.temp_bytes)}
+                  {bytesRow(t("Traffic captures"), storage.data.traffic_bytes)}
+                  {bytesRow(t("Task files"), storage.data.tasks_bytes)}
+                  {bytesRow(t("Session files"), storage.data.sessions_bytes)}
+                  {bytesRow(t("Task archives"), storage.data.archives_bytes)}
+                  {bytesRow(t("Evidence"), storage.data.evidence_bytes)}
+                  {bytesRow(t("PostgreSQL logs"), storage.system.postgres_logs_bytes)}
+                  {bytesRow(t("System journal"), storage.system.journal_bytes)}
+                </div>
+              </div>
+
+              <div className="grid gap-3 rounded-lg border p-3 md:grid-cols-[1fr_1fr_auto]">
+                <div className="space-y-1">
+                  <Label>{t("Server log retention (days)")}</Label>
+                  <Input value={logDays} onChange={(e) => setLogDays(e.target.value)} inputMode="numeric" />
+                </div>
+                <div className="space-y-1">
+                  <Label>{t("Server log max rows")}</Label>
+                  <Input value={logRows} onChange={(e) => setLogRows(e.target.value)} inputMode="numeric" />
+                </div>
+                <div className="flex items-end">
+                  <Button onClick={saveStorageConfig} disabled={storageBusy}>
+                    <SaveIcon /> {t("Save")}
+                  </Button>
+                </div>
+                <p className="text-muted-foreground text-xs md:col-span-3">{t("0 = no limit")}</p>
+              </div>
+
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={storageBusy}
+                  onClick={() => cleanup("server_logs", {}, t("Confirm pruning the server logs to the saved limits?"))}
+                >
+                  <Trash2Icon /> {t("Prune server logs")}
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={storageBusy}
+                  onClick={() =>
+                    cleanup("update_backups", { keep: 1 }, t("Confirm keeping only the newest update backup?"))
+                  }
+                >
+                  <Trash2Icon /> {t("Keep latest backup only")}
+                </Button>
+                <Button variant="outline" size="sm" disabled={storageBusy} onClick={() => cleanup("update_tmp")}>
+                  <Trash2Icon /> {t("Clear update temp")}
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={storageBusy}
+                  onClick={() =>
+                    cleanup("traffic", {}, t("Confirm deleting captured traffic older than the retention window?"))
+                  }
+                >
+                  <Trash2Icon /> {t("Prune captured traffic")}
+                </Button>
+              </div>
+            </>
+          )}
         </CardContent>
       </Card>
     </div>

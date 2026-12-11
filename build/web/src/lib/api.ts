@@ -97,6 +97,8 @@ import type {
   SSProject,
   SSTask,
   Stats,
+  StorageCleanupResponse,
+  StorageStatus,
   TamperDryRunRequest,
   TamperDryRunResult,
   TamperHook,
@@ -1159,6 +1161,12 @@ export const api = {
   updateCheck: () => post<UpdateStatus>("/system/update/check"),
   updateInstall: (force = false) => post<UpdateStatus>("/system/update/install", { force }),
   updateRestore: (name: string) => post<UpdateStatus>("/system/update/restore", { name }),
+  // ---- disk and storage control ----
+  storageStatus: () => get<StorageStatus>("/system/storage"),
+  storageConfig: (patch: { server_logs_retention_days?: number; server_logs_max_rows?: number }) =>
+    put<StorageStatus>("/system/storage/config", patch),
+  storageCleanup: (action: string, opts: { keep?: number; all?: boolean } = {}) =>
+    post<StorageCleanupResponse>("/system/storage/cleanup", { action, ...opts }),
   noiseStatus: () => get<import("@/lib/types").NoiseStatus>(`/settings/noise`),
   // Run a real "test" search with the given (or saved) config to verify it works.
   testWebSearch: (patch: {

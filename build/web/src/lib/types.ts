@@ -492,6 +492,46 @@ export interface UpdateStatus {
   restart_required: boolean;
 }
 
+// Disk and storage control (System Update page): what the install, the
+// database and the data directory use, and the reclaimable pieces.
+export interface StorageDisk {
+  path: string;
+  total_bytes: number;
+  free_bytes: number;
+  used_bytes: number;
+  used_percent: number;
+}
+
+export interface StorageStatus {
+  disk: StorageDisk;
+  database: { size_bytes: number; server_logs_bytes: number; server_logs_rows: number };
+  update: { backups_bytes: number; backups_count: number; temp_bytes: number };
+  data: {
+    traffic_bytes: number;
+    tasks_bytes: number;
+    sessions_bytes: number;
+    archives_bytes: number;
+    evidence_bytes: number;
+  };
+  system: { postgres_logs_bytes: number; journal_bytes: number };
+  settings: { server_logs_retention_days: number; server_logs_max_rows: number };
+  partial: boolean;
+}
+
+export interface StorageCleanupResult {
+  action: string;
+  deleted_rows: number;
+  deleted: number;
+  before_bytes: number;
+  after_bytes: number;
+  message?: string;
+}
+
+export interface StorageCleanupResponse {
+  result: StorageCleanupResult;
+  status: StorageStatus;
+}
+
 // One row of a task's test scope (coverage denominator; coverage scope, not enforced).
 export interface TaskScopeRow {
   id: number;

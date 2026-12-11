@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"log"
 	"os"
@@ -45,6 +46,18 @@ type logSinkT struct {
 }
 
 var logSink = &logSinkT{cap: 3000, subs: map[chan LogLine]struct{}{}, out: os.Stderr}
+
+// server_logs is pure history, so the writer bounds it on its own: identical
+// consecutive lines are collapsed after logsMaxRepeatedLines and the table is
+// pruned to logsHardCapRows every logsPruneEveryInserts rows. A runaway loop
+// (48M identical rows once filled a 60 GB disk) can no longer grow it forever;
+// the configurable retention sweep in storage.go trims it further.
+const (
+	logsHardCapRows       = 200_000
+	logsPruneEveryInserts = 5_000
+	logsMaxRepeatedLines  = 20
+	logsSuppressedLogTag  = "logsink"
+)
 
 // StartLogCapture redirects the standard log package through the in-memory sink
 // (still writing to stderr). Call once at startup, as early as possible.
@@ -90,16 +103,50 @@ func (s *logSinkT) SetDB(ctx context.Context, pg *db.DB) {
 		// Async writer: picks from channel and inserts into server_logs.
 		// Uses os.Stderr directly to report errors and avoids recursive log calls.
 		go func() {
+			lastKey := ""
+			repeats := 0
+			suppressed := 0
+			inserted := 0
+			writeErr := func(err error) { _, _ = os.Stderr.Write([]byte("[logsink] db write: " + err.Error() + "\n")) }
+			flushSuppressed := func() {
+				if suppressed == 0 {
+					return
+				}
+				n := suppressed
+				suppressed = 0
+				if _, err := pg.InsertLog("warn", logsSuppressedLogTag, fmt.Sprintf("[logsink] suppressed %d repeated log lines", n)); err != nil {
+					writeErr(err)
+				}
+			}
 			for {
 				select {
 				case req, ok := <-ch:
 					if !ok {
+						flushSuppressed()
 						return
+					}
+					key := req.ll.Level + "\x00" + req.ll.Tag + "\x00" + req.ll.Text
+					if key == lastKey {
+						repeats++
+						if repeats > logsMaxRepeatedLines {
+							suppressed++
+							continue
+						}
+					} else {
+						flushSuppressed()
+						lastKey = key
+						repeats = 0
 					}
 					id, err := pg.InsertLog(req.ll.Level, req.ll.Tag, req.ll.Text)
 					if err != nil {
-						_, _ = os.Stderr.Write([]byte("[logsink] db write: " + err.Error() + "\n"))
+						writeErr(err)
 						continue
+					}
+					inserted++
+					if inserted%logsPruneEveryInserts == 0 {
+						if _, err := pg.PruneServerLogs(ctx, logsHardCapRows, time.Time{}); err != nil {
+							writeErr(err)
+						}
 					}
 					// Stamp DBID back into the ring entry so history pagination works.
 					s.mu.Lock()
@@ -111,6 +158,7 @@ func (s *logSinkT) SetDB(ctx context.Context, pg *db.DB) {
 					}
 					s.mu.Unlock()
 				case <-ctx.Done():
+					flushSuppressed()
 					return
 				}
 			}

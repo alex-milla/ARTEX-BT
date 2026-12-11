@@ -75,19 +75,31 @@ PID. That covers a standalone install with no systemd hook, a run under
 `start.sh`, and a restart command that returns without replacing the process. The
 GUI waits for `/api/health` to report the new version and reloads itself.
 
-## Migrations: reports moved to `0027`
+## Migrations: reports moved to `0033`
 
-The reports migration shipped as `0018_reports.sql`. Upstream then added
-`0018`..`0026`, so the file is now `0027_reports.sql` and the numbering stays a
-single contiguous sequence. On startup `applyMigrations` renumbers the stored
-`0018_reports.sql` row of an existing install to `0027_reports.sql` (same file,
-same checksum) and then applies the upstream backlog `0018`..`0026`. An install
-created by `0.0.2-BT`..`0.0.10-BT` upgrades without manual database work.
+The reports migration shipped as `0018_reports.sql`, then as `0027_reports.sql`.
+Upstream has since added `0027`..`0032`, so the file is now
+`0033_reports.sql` and the numbering stays a single contiguous sequence. On
+startup `applyMigrations` renumbers the stored row of an existing install (from
+either old name, same file, same checksum) and then applies the upstream backlog
+`0027`..`0032`. An install created by `0.0.2-BT`..`0.0.14-BT` upgrades without
+manual database work.
 
 The recorded checksum is compared against the file with both LF and CRLF line
 endings, so a release built from a Windows checkout (CRLF embedded) and one built
 on Linux (LF) accept each other's database. A real edit still differs in every
 variant and is refused.
+
+## Storage control
+
+`server_logs` is pure history, so it is bounded in three places: the log sink
+collapses identical consecutive lines and prunes the table to 200k rows every
+5,000 writes, an hourly sweep applies the operator's retention (default 7 days
+and 200k rows, `server_logs_retention_days` / `server_logs_max_rows`), and
+**System → System Update → Disk & Storage** shows the disk, database, update and
+data-directory usage with one-click cleanups. A checkpoint that cannot be saved
+is retried at most three times (or dropped at once on a data/integrity error)
+instead of looping forever, the failure that once wrote 48M log rows.
 
 ## Localisation
 

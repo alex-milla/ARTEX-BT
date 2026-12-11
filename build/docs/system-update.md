@@ -87,3 +87,25 @@ All routes require the normal JWT and are registered in `server/server.go`:
 - `POST /api/system/update/check`
 - `POST /api/system/update/install` (`{"force": true}` for reinstall)
 - `POST /api/system/update/restore` (`{"name": "backup_YYYYMMDD_HHMMSS"}`)
+
+## Disk and storage control
+
+The **Disk & Storage** card on the same page reports the filesystem, the
+database (including the `server_logs` table), the update backups and staging
+directory, the data directory (traffic, tasks, sessions, archives, evidence) and
+the host's PostgreSQL/journal logs.
+
+- `GET /api/system/storage` returns the breakdown above plus the saved limits.
+- `PUT /api/system/storage/config` saves `server_logs_retention_days` (0 = no
+  age limit) and `server_logs_max_rows` (0 = no row limit).
+- `POST /api/system/storage/cleanup` with `{"action": ...}`:
+  - `server_logs`: prune to the saved limits (or `{"all": true}` to empty it)
+    and run `VACUUM FULL` so the space returns to the filesystem;
+  - `update_backups`: keep the newest `keep` backups (default 1);
+  - `update_tmp`: empty the updater's staging directory;
+  - `traffic`: run the configured traffic retention now.
+
+`server_logs` is also bounded automatically: identical consecutive lines are
+collapsed after 20 repeats, the table is capped at 200k rows by the writer, and
+an hourly sweep applies the saved retention. Captured traffic keeps its own
+retention (`traffic_retention_days`), and finding evidence is never pruned.

@@ -22,6 +22,7 @@ import (
 	"github.com/Autumn-27/artex/sidequestion"
 	"github.com/Autumn-27/norma/llm"
 	"github.com/Autumn-27/norma/transcript"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 type sideRun struct {
@@ -37,6 +38,7 @@ type sideQuestionState struct {
 	latest       map[string]sidequestion.Snapshot
 	seen         map[string][2]int64
 	runs         map[string]sideRun
+	attempts     map[string]int // consecutive persistence failures per key
 	done         chan struct{}
 	outputTokens int
 }
@@ -52,7 +54,7 @@ func bindSideProvider(p llm.Provider, cfg agent.Config, id int64, name string) l
 }
 
 func (s *Server) initSideQuestions() {
-	s.side = &sideQuestionState{pending: map[string]sidequestion.Snapshot{}, latest: map[string]sidequestion.Snapshot{}, seen: map[string][2]int64{}, runs: map[string]sideRun{}, done: make(chan struct{})}
+	s.side = &sideQuestionState{pending: map[string]sidequestion.Snapshot{}, latest: map[string]sidequestion.Snapshot{}, seen: map[string][2]int64{}, runs: map[string]sideRun{}, attempts: map[string]int{}, done: make(chan struct{})}
 	if n, err := strconv.Atoi(os.Getenv("ARTEX_BTW_MAX_OUTPUT_TOKENS")); err == nil && n >= 256 && n <= 32768 {
 		s.side.outputTokens = n
 	}
@@ -107,17 +109,44 @@ func (s *Server) flushSideSnapshots() {
 		cancel()
 		s.side.mu.Lock()
 		if err == nil || errors.Is(err, db.ErrSideParentGone) {
+			delete(s.side.attempts, key)
 			if cur, ok := s.side.latest[key]; ok && cur.RunID == snap.RunID && cur.Version == snap.Version {
 				delete(s.side.latest, key)
 			}
-		} else if newer, ok := s.side.pending[key]; !ok || newer.RunID < snap.RunID || newer.RunID == snap.RunID && newer.Version < snap.Version {
-			s.side.pending[key] = snap
+		} else if attempt := s.side.attempts[key] + 1; permanentSideSnapshotError(err) || attempt >= sideSnapshotMaxAttempts {
+			// A retry cannot fix a data or integrity error, and a snapshot that
+			// keeps failing forever would spin this loop (and the log) without
+			// bound. Drop it after a few attempts instead.
+			delete(s.side.attempts, key)
+			s.side.mu.Unlock()
+			log.Printf("[btw] checkpoint dropped after %d attempt(s): %v", attempt, err)
+			continue
+		} else {
+			s.side.attempts[key] = attempt
+			if newer, ok := s.side.pending[key]; !ok || newer.RunID < snap.RunID || newer.RunID == snap.RunID && newer.Version < snap.Version {
+				s.side.pending[key] = snap
+			}
+			if attempt == 1 {
+				log.Printf("[btw] checkpoint persistence: %v (retrying)", err)
+			}
 		}
 		s.side.mu.Unlock()
-		if err != nil && !errors.Is(err, db.ErrSideParentGone) {
-			log.Printf("[btw] checkpoint persistence: %v", err)
-		}
 	}
+}
+
+// sideSnapshotMaxAttempts bounds how often one checkpoint is retried before it
+// is dropped.
+const sideSnapshotMaxAttempts = 3
+
+// permanentSideSnapshotError reports a PostgreSQL error that a retry cannot fix:
+// data exceptions (22xxx, e.g. 22P05 unsupported Unicode escape) and integrity
+// violations (23xxx).
+func permanentSideSnapshotError(err error) bool {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) {
+		return strings.HasPrefix(pgErr.Code, "22") || strings.HasPrefix(pgErr.Code, "23")
+	}
+	return false
 }
 
 func (s *Server) sideSnapshot(ctx context.Context, p sidequestion.Parent) (*sidequestion.Snapshot, error) {
