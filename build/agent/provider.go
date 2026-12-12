@@ -12,11 +12,13 @@ package agent
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"iter"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -173,18 +175,43 @@ const DefaultOllamaBaseURL = "http://127.0.0.1:11434/v1"
 const ollamaPlaceholderKey = "ollama"
 
 // normalizeOllamaBaseURL maps whatever the operator typed onto the /v1 root the
-// OpenAI-compatible provider expects: it strips a pasted "/chat/completions"
-// suffix, an empty value becomes the local default, and a missing "/v1" is
-// appended so the natural "http://host:11434" also works. Shared by the saved
-// profile path (ConfigFrom) and the environment path (FromEnv): both used to
-// differ, and only the profile path normalized.
+// OpenAI-compatible provider expects: it strips a pasted endpoint suffix
+// (/api/chat, /api/tags, /chat/completions...), an empty value becomes the
+// local default, and a missing "/v1" is appended so the natural
+// "http://host:11434" also works. Shared by the saved profile path (ConfigFrom)
+// and the environment path (FromEnv): both used to differ, and only the
+// profile path normalized.
 func normalizeOllamaBaseURL(raw string) string {
-	b := strings.TrimRight(strings.TrimSuffix(strings.TrimSpace(raw), "/chat/completions"), "/")
+	b := strings.TrimSpace(raw)
+	for _, suffix := range []string{"/v1/chat/completions", "/chat/completions", "/api/chat", "/api/tags", "/api/generate", "/api"} {
+		b = strings.TrimSuffix(b, suffix)
+	}
+	b = strings.TrimRight(b, "/")
 	if b == "" {
 		return DefaultOllamaBaseURL
 	}
 	if !strings.HasSuffix(b, "/v1") {
 		b += "/v1"
+	}
+	return b
+}
+
+// normalizeOpenAICompatibleBaseURL tolerates a pasted full endpoint (the
+// provider appends /chat/completions or /responses itself) and the bare Gemini
+// host, whose OpenAI-compatible surface lives under /v1beta/openai.
+func normalizeOpenAICompatibleBaseURL(raw string) string {
+	b := strings.TrimRight(strings.TrimSpace(raw), "/")
+	b = strings.TrimSuffix(b, "/chat/completions")
+	b = strings.TrimSuffix(b, "/responses")
+	b = strings.TrimRight(b, "/")
+	u, err := url.Parse(b)
+	if err != nil || !strings.EqualFold(u.Hostname(), "generativelanguage.googleapis.com") {
+		return b
+	}
+	switch u.Path {
+	case "", "/", "/v1", "/v1beta":
+		u.Path = "/v1beta/openai"
+		return strings.TrimRight(u.String(), "/")
 	}
 	return b
 }
@@ -327,8 +354,9 @@ func ConfigFrom(provider, model, baseURL, apiKey, proxy string) Config {
 	switch strings.TrimSpace(provider) {
 	case "openai":
 		c.Format = llm.FormatOpenAI
-		// provider appends "/chat/completions"; tolerate a full endpoint URL.
-		c.BaseURL = strings.TrimRight(strings.TrimSuffix(c.BaseURL, "/chat/completions"), "/")
+		// provider appends "/chat/completions"; tolerate a full endpoint URL
+		// and normalize the Gemini host to its OpenAI-compatible path.
+		c.BaseURL = normalizeOpenAICompatibleBaseURL(c.BaseURL)
 		if c.Model == "" {
 			c.Model = "gpt-4o"
 		}
@@ -416,7 +444,7 @@ func (c Config) NewProvider() (llm.Provider, error) {
 	if c.Options != (llmpolicy.Options{}) {
 		sessionHeader = "" // Affinity owns the header only after explicit opt-in.
 	}
-	client, err := quotaAwareHTTPClient(c.Proxy, sessionHeader, c.UserAgent)
+	client, err := quotaAwareHTTPClient(c.Proxy, sessionHeader, c.UserAgent, c.ThinkingType)
 	if err != nil {
 		return nil, err
 	}
@@ -554,6 +582,9 @@ type quotaAwareTransport struct {
 	// userAgent, when non-empty, is set as the User-Agent header on every request.
 	// Empty leaves the default UA untouched. See Config.UserAgent.
 	userAgent string
+	// thinkingType is the profile's thinking switch; "disabled" adds the local
+	// chat-template opt-out (see applyLocalThinkingOff).
+	thinkingType string
 }
 
 func (t quotaAwareTransport) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -576,6 +607,11 @@ func (t quotaAwareTransport) RoundTrip(req *http.Request) (*http.Response, error
 	// them: norma builds the request body internally and decodes the SSE response
 	// before either reaches the recorder.
 	capt := llmrec.CaptureFrom(req.Context())
+	// A local OpenAI-compatible server ignores the provider's native thinking
+	// fields; when the profile disabled thinking, the template switch is what
+	// actually stops a Qwen/DeepSeek-style model from reasoning. Only local
+	// endpoints get it (cloud providers reject the unknown parameter).
+	t.applyLocalThinkingOff(req)
 	capt.SetRequest(requestBodySnapshot(req))
 
 	resp, err := t.base.RoundTrip(req)
@@ -604,8 +640,7 @@ func (t quotaAwareTransport) RoundTrip(req *http.Request) (*http.Response, error
 	return resp, nil
 }
 
-// requestBodySnapshot copies an outgoing request body without consuming it.
-// norma builds every model request from a *bytes.Reader, so net/http populates
+// requestBodySnapshot copies an outgoing request body without consuming it.// norma builds every model request from a *bytes.Reader, so net/http populates
 // GetBody and the copy has no effect on what gets sent.
 func requestBodySnapshot(req *http.Request) string {
 	if req.GetBody == nil {
@@ -623,7 +658,7 @@ func requestBodySnapshot(req *http.Request) string {
 	return string(b)
 }
 
-func quotaAwareHTTPClient(proxy, sessionHeaderKey, userAgent string) (*http.Client, error) {
+func quotaAwareHTTPClient(proxy, sessionHeaderKey, userAgent, thinkingType string) (*http.Client, error) {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	proxy = strings.TrimSpace(proxy)
 	if proxy == "" {
@@ -648,7 +683,47 @@ func quotaAwareHTTPClient(proxy, sessionHeaderKey, userAgent string) (*http.Clie
 		}
 		transport.Proxy = http.ProxyURL(proxyURL)
 	}
-	return &http.Client{Transport: quotaAwareTransport{base: transport, sessionHeaderKey: strings.TrimSpace(sessionHeaderKey), userAgent: strings.TrimSpace(userAgent)}}, nil
+	return &http.Client{Transport: quotaAwareTransport{base: transport, sessionHeaderKey: strings.TrimSpace(sessionHeaderKey), userAgent: strings.TrimSpace(userAgent), thinkingType: strings.TrimSpace(thinkingType)}}, nil
+}
+
+// applyLocalThinkingOff adds the chat-template switch that turns reasoning off
+// on a local OpenAI-compatible server when this profile disabled thinking.
+// Cloud providers reject the unknown parameter, so only loopback/private hosts
+// get it; the body is left untouched for every other request.
+func (t quotaAwareTransport) applyLocalThinkingOff(req *http.Request) {
+	if t.thinkingType != "disabled" || req.Method != http.MethodPost || req.Body == nil ||
+		!strings.HasSuffix(req.URL.Path, "/chat/completions") || !isLocalDialHost(req.URL.Hostname()) {
+		return
+	}
+	body, err := io.ReadAll(io.LimitReader(req.Body, 8<<20))
+	_ = req.Body.Close()
+	if err == nil {
+		var payload map[string]any
+		if json.Unmarshal(body, &payload) == nil {
+			if _, ok := payload["chat_template_kwargs"]; !ok {
+				payload["chat_template_kwargs"] = map[string]any{"enable_thinking": false}
+				if next, merr := json.Marshal(payload); merr == nil {
+					body = next
+				}
+			}
+		}
+	}
+	req.Body = io.NopCloser(bytes.NewReader(body))
+	req.ContentLength = int64(len(body))
+	req.GetBody = func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(body)), nil }
+}
+
+// isLocalDialHost reports whether host is a loopback or private address/label.
+func isLocalDialHost(host string) bool {
+	host = strings.ToLower(strings.TrimSpace(host))
+	if host == "localhost" || host == "host.docker.internal" || strings.HasSuffix(host, ".local") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	if ip == nil {
+		return false
+	}
+	return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast()
 }
 
 // MaxUserAgentLen bounds a custom User-Agent value. Generous for real UA strings
@@ -700,7 +775,7 @@ func logTestConnection(c Config, capt *llmrec.Capture) {
 	for i, a := range attempts {
 		slog.Info("[llm-test] connection attempt",
 			"provider", c.Provider(), "model", c.Model, "base_url", c.BaseURL,
-			"attempt", i+1, "attempts", len(attempts), "status", a.Status, "response_body", clipBody(a.Body))
+			"attempt", i+1, "attempts", len(attempts), "status", a.Status, "response_body", clipBody(ProviderErrorText(a.Body)))
 	}
 }
 
@@ -721,6 +796,52 @@ func clipBody(s string) string {
 		return s[:max] + fmt.Sprintf("…(truncated, %d bytes total)", len(s))
 	}
 	return s
+}
+
+// ProviderErrorText makes a raw provider response readable: an HTML page (a
+// proxy's 502) is reduced to its <title>, and llama.cpp's root-level context
+// numbers are appended so a context-length failure shows the exact figures.
+// Any other text is returned unchanged.
+func ProviderErrorText(raw string) string {
+	out := strings.TrimSpace(raw)
+	lower := strings.ToLower(out)
+	if strings.Contains(lower, "<html") || strings.Contains(lower, "<!doctype") {
+		title := ""
+		if m := htmlTitleRE.FindStringSubmatch(out); m != nil {
+			title = strings.Join(strings.Fields(htmlTagRE.ReplaceAllString(m[1], " ")), " ")
+		}
+		if title == "" {
+			title = "HTML error page"
+		}
+		out = "the server returned an HTML page: " + title
+	}
+	if strings.Contains(out, "n_prompt_tokens") || strings.Contains(out, "n_ctx") {
+		var nums []string
+		for _, m := range contextNumberRE.FindAllStringSubmatch(out, -1) {
+			nums = append(nums, m[1]+"="+m[2])
+		}
+		if len(nums) > 0 {
+			out += " [" + strings.Join(nums, ", ") + "]"
+		}
+	}
+	return out
+}
+
+var (
+	htmlTitleRE     = regexp.MustCompile(`(?is)<title[^>]*>(.*?)</title>`)
+	htmlTagRE       = regexp.MustCompile(`(?s)<[^>]+>`)
+	contextNumberRE = regexp.MustCompile(`"(n_prompt_tokens|n_ctx|n_predict)"\s*:\s*(\d+)`)
+)
+
+// cleanProviderError returns err unchanged unless ProviderErrorText improves it.
+func cleanProviderError(err error) error {
+	if err == nil {
+		return nil
+	}
+	if cleaned := ProviderErrorText(err.Error()); cleaned != err.Error() {
+		return errors.New(cleaned)
+	}
+	return err
 }
 
 // TestConnection makes a minimal real completion to verify the provider/model/
@@ -758,13 +879,29 @@ func TestConnection(ctx context.Context, c Config) (time.Duration, string, error
 	// EscalateMaxTokens stays false: don't raise the cap and retry on truncation, to
 	// avoid burning tokens in a resume loop.
 	probe := &connTestProvider{inner: prov}
+	// Keep the ping inside the model's window: a local server rejects the whole
+	// request with 400 when prompt + max_tokens > n_ctx, so a fixed 8192 failed
+	// every 4K/8K profile. Reserve at most 40% of the window for output, respect
+	// a lower per-profile cap, and keep a 256-token floor so a reply still fits.
+	testMaxTokens := 8192
+	if window := c.ContextWindowTokens(); window > 0 {
+		if capOut := window * 40 / 100; capOut < testMaxTokens {
+			testMaxTokens = capOut
+		}
+	}
+	if testMaxTokens < 256 {
+		testMaxTokens = 256
+	}
+	if c.MaxTokens > 0 && c.MaxTokens < testMaxTokens {
+		testMaxTokens = c.MaxTokens
+	}
 	reply, err := agentcore.Run(ctx, agentcore.Options{
 		Provider:       probe,
 		SystemPrompt:   []string{"You are a connection test. Just output the two characters OK — no thinking, no explanation, nothing else."},
 		Tools:          []actool.CoreTool{}, // not nil: nil means the SDK's unconfined file and shell tools
 		PermissionMode: acperm.ModeBypass,
 		MaxTurns:       1,
-		MaxTokens:      8192,
+		MaxTokens:      testMaxTokens,
 		NonStreaming:   !c.Stream, // use this profile's real send/receive mode for the connection test
 		// Without this the SDK still adds TaskOutput/TaskStop/TaskList/Monitor, and
 		// some models answer the test with a call to one of them instead of OK.
@@ -785,7 +922,7 @@ func TestConnection(ctx context.Context, c Config) (time.Duration, string, error
 			}
 			return lat, "", fmt.Errorf("Bedrock gateway connection failed")
 		}
-		return lat, "", err
+		return lat, "", cleanProviderError(err)
 	}
 	// Reject tool-call replies (#526): the connection test asks for plain text
 	// with no tools; a model answering with a tool call or tool_calls/tool_use

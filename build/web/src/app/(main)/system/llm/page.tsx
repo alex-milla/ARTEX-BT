@@ -510,6 +510,12 @@ function ProfileSheet({
       const r = await api.fetchLLMModels(format, baseUrl, apiKey, proxy, profileId);
       if (r.ok && r.models && r.models.length > 0) {
         dispatch({ type: "modelsLoaded", models: r.models });
+        // Fill an empty model with the provider's chat suggestion, and an empty
+        // window with the one the server reported (/props or model metadata).
+        if (!model && r.suggested) dispatch({ type: "formFieldChanged", patch: { model: r.suggested } });
+        if ((Number(cw) || 0) === 0 && r.context && r.context > 0) {
+          dispatch({ type: "formFieldChanged", patch: { cw: String(r.context) } });
+        }
         toast.success(t("Loaded {count} models", { count: r.models.length }));
       } else {
         toast.error(t("Failed to load models: {error}", { error: r.error ?? t("no models returned") }));

@@ -2945,8 +2945,9 @@ func (s *Server) pgListModels(w http.ResponseWriter, r *http.Request) {
 	// the model list only on their OpenAI-format path — so for anthropic we fall
 	// back to the OpenAI endpoint at the stripped root.
 	type candidate struct {
-		url string
-		hdr http.Header
+		url    string
+		hdr    http.Header
+		format string // "" = OpenAI-style {"data":[...]}, "ollama-tags" = {"models":[{"name":...}]}
 	}
 	bearerHdr := func() http.Header {
 		h := http.Header{}
@@ -2969,7 +2970,7 @@ func (s *Server) pgListModels(w http.ResponseWriter, r *http.Request) {
 			baseURL = "https://api.openai.com/v1"
 		}
 		b := strings.TrimRight(strings.TrimSuffix(strings.TrimSuffix(baseURL, "/chat/completions"), "/responses"), "/")
-		candidates = append(candidates, candidate{b + "/models", bearerHdr()})
+		candidates = append(candidates, candidate{b + "/models", bearerHdr(), ""})
 	case "ollama":
 		// OpenAI-compatible list at {base}/v1/models. Tolerate base URLs with or
 		// without the /v1 suffix (and a full endpoint URL). No auth needed; when a
@@ -2985,19 +2986,21 @@ func (s *Server) pgListModels(w http.ResponseWriter, r *http.Request) {
 		if apiKey != "" {
 			hdr.Set("Authorization", "Bearer "+apiKey)
 		}
-		candidates = append(candidates, candidate{b + "/models", hdr})
+		candidates = append(candidates, candidate{b + "/models", hdr, ""})
+		// Ollama's native tag list is a second source when /v1/models is absent.
+		candidates = append(candidates, candidate{strings.TrimSuffix(b, "/v1") + "/api/tags", http.Header{}, "ollama-tags"})
 	default: // anthropic
 		if baseURL == "" {
 			baseURL = "https://api.anthropic.com"
 		}
 		b := strings.TrimRight(strings.TrimSuffix(baseURL, "/v1/messages"), "/")
-		candidates = append(candidates, candidate{b + "/v1/models", anthropicHdr()})
+		candidates = append(candidates, candidate{b + "/v1/models", anthropicHdr(), ""})
 		// Fallback for Anthropic-compatible third parties whose model list lives on
 		// the OpenAI path: strip a trailing /anthropic and try the OpenAI endpoint.
 		if root := strings.TrimRight(strings.TrimSuffix(b, "/anthropic"), "/"); root != b {
 			candidates = append(candidates,
-				candidate{root + "/models", bearerHdr()},
-				candidate{root + "/v1/models", bearerHdr()},
+				candidate{root + "/models", bearerHdr(), ""},
+				candidate{root + "/v1/models", bearerHdr(), ""},
 			)
 		}
 	}
@@ -3072,24 +3075,67 @@ func (s *Server) pgListModels(w http.ResponseWriter, r *http.Request) {
 			lastErr = fmt.Sprintf("API returned %d %s (the response body is not shown)", resp.StatusCode, http.StatusText(resp.StatusCode))
 			continue
 		}
-		// Both OpenAI and Anthropic return {"data": [{"id": "..."},...]}.
-		var parsed struct {
-			Data []struct {
-				ID string `json:"id"`
-			} `json:"data"`
-		}
-		if err := json.Unmarshal(body, &parsed); err != nil {
-			lastErr = "failed to parse response: " + err.Error()
-			continue
-		}
-		models := make([]string, 0, len(parsed.Data))
-		for _, m := range parsed.Data {
-			if m.ID != "" {
+		// OpenAI/Anthropic return {"data": [{"id": "..."},...]}; Ollama's native
+		// list returns {"models": [{"name": "..."},...]}. Some providers also
+		// publish the context window per model.
+		var models []string
+		modelContexts := map[string]int{}
+		if c.format == "ollama-tags" {
+			var parsed struct {
+				Models []struct {
+					Name string `json:"name"`
+				} `json:"models"`
+			}
+			if err := json.Unmarshal(body, &parsed); err != nil {
+				lastErr = "failed to parse response: " + err.Error()
+				continue
+			}
+			for _, m := range parsed.Models {
+				if m.Name != "" {
+					models = append(models, m.Name)
+				}
+			}
+		} else {
+			var parsed struct {
+				Data []struct {
+					ID              string `json:"id"`
+					ContextLength   int    `json:"context_length"`
+					MaxModelLen     int    `json:"max_model_len"`
+					InputTokenLimit int    `json:"inputTokenLimit"`
+					ContextWindow   int    `json:"context_window"`
+				} `json:"data"`
+			}
+			if err := json.Unmarshal(body, &parsed); err != nil {
+				lastErr = "failed to parse response: " + err.Error()
+				continue
+			}
+			for _, m := range parsed.Data {
+				if m.ID == "" {
+					continue
+				}
 				models = append(models, m.ID)
+				if k := max(m.ContextLength, m.MaxModelLen, m.InputTokenLimit, m.ContextWindow) / 1000; k > 0 {
+					modelContexts[m.ID] = k
+				}
 			}
 		}
 		if len(models) > 0 {
-			writeJSON(w, 200, map[string]any{"ok": true, "models": models})
+			suggested := pickSuggestedChatModel(models)
+			contextK := modelContexts[suggested]
+			local := isLocalModelHost(baseURL)
+			if contextK == 0 && local && provider != "ollama" {
+				if u, err := url.Parse(baseURL); err == nil {
+					pu := *u
+					pu.Path = "/props"
+					if _, err := guard.validateURL(r.Context(), pu.String(), "endpoint"); err == nil {
+						contextK = probeServerContext(r.Context(), client, baseURL)
+					}
+				}
+			}
+			if contextK == 0 && !local {
+				contextK = knownContextWindowK(suggested)
+			}
+			writeJSON(w, 200, map[string]any{"ok": true, "models": models, "suggested": suggested, "context": contextK, "model_contexts": modelContexts})
 			return
 		}
 		emptyOK = true // 200 but no model ids — keep trying other candidates

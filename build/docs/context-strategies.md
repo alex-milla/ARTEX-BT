@@ -61,3 +61,26 @@ The choice is saved in `settings` under `llm_profile_context_mode.<profile id>`
 `docs/context-telemetry.md` has the byte/token breakdown that motivated these
 defaults: `tool_result` alone was 46.4% of worker input, and the system + tools
 prefix was ~76% of turn-1 input.
+
+## LLM API compatibility (from the `md/llm-api.md` reference design)
+
+These rules are ported from the EntraID Threat Intelligence LLM client where
+they prevented real local-server failures:
+
+- **Connection test budget.** The ping reserves at most 40% of the profile's
+  context window for output (and never more than the profile's own cap), so a
+  4K/8K local server no longer rejects the whole test with `400
+  exceed_context_size_error`.
+- **Model listing.** `POST /api/llm/models` tries the OpenAI-style list and,
+  for Ollama, the native `/api/tags`; it returns `suggested` (the first chat
+  model, skipping embeddings/rerankers/TTS/image models), per-model
+  `model_contexts` when the provider publishes `context_length`,
+  `max_model_len`, `inputTokenLimit` or `context_window`, and a `context`
+  window read from a local llama.cpp `GET /props` (or a known window for cloud
+  models). The profile form fills an empty model and an empty window from it.
+- **Base URL normalization.** A pasted endpoint suffix (`/chat/completions`,
+  `/responses`, `/api/chat`, `/api/tags`) is stripped, and the bare Gemini host
+  is mapped to `/v1beta/openai`.
+- **Readable provider errors.** HTML proxy pages are reduced to their `<title>`,
+  and llama.cpp's root-level `n_prompt_tokens` / `n_ctx` / `n_predict` are
+  appended to the message, in the connection-test log and error.

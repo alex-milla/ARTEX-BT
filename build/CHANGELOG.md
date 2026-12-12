@@ -2,6 +2,37 @@
 
 All notable changes to this project are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.0.16-BT] - 2026-12-12
+
+Ported the LLM API compatibility rules from the reference design in `md/llm-api.md`, the ones that prevent real failures on local and hybrid servers.
+
+### Added
+
+- **Model listing reports a chat suggestion and a context window.**
+  `POST /api/llm/models` now returns `suggested` (the first chat model,
+  skipping embeddings, rerankers, TTS and image models), `model_contexts`
+  when the provider publishes `context_length`, `max_model_len`,
+  `inputTokenLimit` or `context_window`, and `context`, read from a local
+  llama.cpp `GET /props` (`n_ctx_per_seq` / `n_ctx`) or from a known window for
+  cloud models. The profile form fills an empty model and an empty context
+  window from it.
+- **Ollama's native `/api/tags` list is a fallback** when `/v1/models` is not
+  served.
+- **Base URL normalization** strips a pasted endpoint suffix
+  (`/chat/completions`, `/responses`, `/api/chat`, `/api/tags`) and maps the
+  bare Gemini host to `/v1beta/openai`.
+- **Readable provider errors**: an HTML proxy page is reduced to its
+  `<title>`, and llama.cpp's root-level `n_prompt_tokens` / `n_ctx` /
+  `n_predict` are appended to the message, in the connection-test log and in
+  the returned error.
+
+### Fixed
+
+- **The connection test no longer overflows small local windows.** The ping
+  reserves at most 40% of the profile's context window for output (never more
+  than the profile's own cap, with a 256-token floor), so a 4K/8K local server
+  stops rejecting it with `400 exceed_context_size_error`.
+
 ## [0.0.15.2-BT] - 2026-12-12
 
 The **Install Update** button stayed disabled for `v0.0.15.1-BT`: the version parser only read three numeric segments, so `0.0.15.1-BT` was not recognised as newer than `0.0.15-BT`.
