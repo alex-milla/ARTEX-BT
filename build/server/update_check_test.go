@@ -69,10 +69,40 @@ func TestVersionLess(t *testing.T) {
 		{"2.2.0-3-gabc123-dirty", "v2.2.1", true},
 		{"dev", "v9.0.0", false},
 		{"2.2.0", "not-a-tag", false},
+		// Four-segment hotfix tags: 0.0.15 < 0.0.15.1 < 0.0.15.2 < 0.0.16.
+		{"v0.0.15-BT", "v0.0.15.1-BT", true},
+		{"v0.0.15.1-BT", "v0.0.15.2-BT", true},
+		{"v0.0.15.1-BT", "v0.0.16-BT", true},
+		{"v0.0.15.1-BT", "v0.0.15-BT", false},
+		{"v0.0.15.1-BT", "v0.0.15.1-BT", false},
+		{"2.2", "v2.2.0", false},
 	}
 	for _, c := range cases {
 		if got := versionLess(c.a, c.b); got != c.want {
 			t.Errorf("versionLess(%q, %q) = %v, want %v", c.a, c.b, got, c.want)
+		}
+	}
+}
+
+func TestUpdateAvailable(t *testing.T) {
+	cases := []struct {
+		current, latest string
+		want            bool
+	}{
+		{"v0.0.15-BT", "v0.0.15.1-BT", true},
+		{"v0.0.15.1-BT", "v0.0.15.2-BT", true},
+		{"v0.0.15.1-BT", "v0.0.16-BT", true},
+		{"v0.0.15.1-BT", "v0.0.15-BT", false},
+		{"v0.0.15.1-BT", "v0.0.15.1-BT", false},
+		// A non-standard tag can never leave the Install button disabled.
+		{"v0.0.15-BT", "nightly", true},
+		{"nightly", "v0.0.16-BT", true},
+		{"dev", "v9.0.0", true},
+		{"v1.0.0", "V1.0.0", false},
+	}
+	for _, c := range cases {
+		if got := updateAvailable(c.current, c.latest); got != c.want {
+			t.Errorf("updateAvailable(%q, %q) = %v, want %v", c.current, c.latest, got, c.want)
 		}
 	}
 }

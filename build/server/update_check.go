@@ -65,7 +65,7 @@ func (u *updateCheck) newerVersion(ctx context.Context, now time.Time, current s
 			u.tag = tag
 		}
 	}
-	if u.tag != "" && versionLess(current, u.tag) {
+	if u.tag != "" && updateAvailable(current, u.tag) {
 		return u.tag
 	}
 	return ""
@@ -105,37 +105,79 @@ func fetchLatestRelease(ctx context.Context) (string, error) {
 	return body.TagName, nil // "" shows nothing: parseVersion rejects it
 }
 
-// versionLess reports whether a < b, comparing the leading numeric
-// major.minor.patch of each ("v2.2.0-3-gabc" reads as 2.2.0). A version
-// without a leading number (for example "dev") never compares as older.
+// versionLess reports whether a < b, comparing the numeric segments of each
+// ("v2.2.0" is [2 2 0], "v0.0.15.1-BT" is [0 0 15 1]) and treating a missing
+// trailing segment as zero ("2.2" == "2.2.0"). A version without a leading
+// number (for example "dev") never compares as older.
 func versionLess(a, b string) bool {
 	pa, oka := parseVersion(a)
 	pb, okb := parseVersion(b)
 	if !oka || !okb {
 		return false
 	}
-	for i := range pa {
-		if pa[i] != pb[i] {
-			return pa[i] < pb[i]
+	for i := 0; i < len(pa) || i < len(pb); i++ {
+		x, y := 0, 0
+		if i < len(pa) {
+			x = pa[i]
+		}
+		if i < len(pb) {
+			y = pb[i]
+		}
+		if x != y {
+			return x < y
 		}
 	}
 	return false
 }
 
-func parseVersion(s string) ([3]int, bool) {
-	var out [3]int
+// updateAvailable reports whether latest is something to install over current.
+// Besides versionLess it keeps a non-standard tag from leaving the Install
+// button disabled: when either tag is not numeric and the tags differ, it
+// offers the update. 0.0.15.1-BT over 0.0.15-BT is the regression this covers.
+func updateAvailable(current, latest string) bool {
+	if strings.HasPrefix(current, "dev") {
+		return true
+	}
+	if versionLess(current, latest) {
+		return true
+	}
+	if _, ok := parseVersion(current); !ok {
+		return tagsDiffer(current, latest)
+	}
+	if _, ok := parseVersion(latest); !ok {
+		return tagsDiffer(current, latest)
+	}
+	return false
+}
+
+// tagsDiffer compares tags ignoring case, surrounding space and a leading v.
+func tagsDiffer(a, b string) bool {
+	norm := func(s string) string {
+		return strings.TrimPrefix(strings.ToLower(strings.TrimSpace(s)), "v")
+	}
+	return norm(a) != norm(b)
+}
+
+// maxVersionSegments bounds a numeric version (major.minor.patch.hotfix...).
+const maxVersionSegments = 6
+
+func parseVersion(s string) ([]int, bool) {
 	s = strings.TrimPrefix(strings.TrimSpace(s), "v")
 	if i := strings.IndexAny(s, "-+"); i >= 0 {
 		s = s[:i]
 	}
-	parts := strings.Split(s, ".")
-	if len(parts) > 3 {
-		return out, false
+	if s == "" {
+		return nil, false
 	}
+	parts := strings.Split(s, ".")
+	if len(parts) > maxVersionSegments {
+		return nil, false
+	}
+	out := make([]int, len(parts))
 	for i, p := range parts {
 		n, err := strconv.Atoi(p)
-		if err != nil {
-			return out, false
+		if err != nil || n < 0 {
+			return nil, false
 		}
 		out[i] = n
 	}

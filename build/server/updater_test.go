@@ -100,6 +100,47 @@ func TestUpdateCheckFromGitHub(t *testing.T) {
 	}
 }
 
+// A release tag that does not fit the installed tag must still offer the
+// update: 0.0.15.1-BT over 0.0.15-BT (four segments) and a non-standard tag.
+func TestUpdateCheckFourSegmentAndNonStandardTags(t *testing.T) {
+	for _, tc := range []struct{ name, tag string }{
+		{"four-segment", "v0.0.15.1-BT"},
+		{"non-standard", "nightly"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var srv *httptest.Server
+			srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/repos/alex-milla/ARTEX/releases/latest" {
+					http.NotFound(w, r)
+					return
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"tag_name": tc.tag,
+					"assets": []map[string]any{{
+						"name":                 "artex-test.zip",
+						"browser_download_url": srvURL(srv) + "/asset.zip",
+					}},
+				})
+			}))
+			defer srv.Close()
+			withUpdaterTestServer(t, srv)
+
+			root := t.TempDir()
+			writeTestFile(t, filepath.Join(root, updateVersionFile), "0.0.15-BT\n")
+			m := NewUpdateManager(root)
+			if err := m.SetConfig(UpdateConfig{Repo: "alex-milla/ARTEX", Mode: updateModeRelease}); err != nil {
+				t.Fatal(err)
+			}
+			if err := m.Check(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			if st := m.Status(); !st.UpdateAvailable {
+				t.Fatalf("tag %q over 0.0.15-BT: UpdateAvailable = false, status %+v", tc.tag, st)
+			}
+		})
+	}
+}
+
 // srvURL is set before the handler runs; the handler closure reads the pointer.
 func srvURL(srv *httptest.Server) string { return currentTestServerURL }
 

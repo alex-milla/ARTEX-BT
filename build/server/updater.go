@@ -340,7 +340,7 @@ func (m *UpdateManager) Check(ctx context.Context) error {
 				break
 			}
 		}
-		m.status.UpdateAvailable = versionLess(current, rel.TagName) || strings.HasPrefix(current, "dev")
+		m.status.UpdateAvailable = updateAvailable(current, rel.TagName)
 		m.mu.Unlock()
 	default:
 		return errors.New("unknown update mode")

@@ -2,6 +2,23 @@
 
 All notable changes to this project are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.0.15.2-BT] - 2026-12-12
+
+The **Install Update** button stayed disabled for `v0.0.15.1-BT`: the version parser only read three numeric segments, so `0.0.15.1-BT` was not recognised as newer than `0.0.15-BT`.
+
+### Fixed
+
+- **Four-segment (and longer) version tags compare correctly.**
+  `parseVersion` reads up to six numeric segments and the shorter side is
+  padded with zeros, so `0.0.15 < 0.0.15.1 < 0.0.15.2 < 0.0.16` and
+  `2.2 == 2.2.0`.
+- **A non-standard release tag can no longer leave the Install button
+  disabled.** When either tag is not numeric and the tags differ, the update is
+  offered; the update banner uses the same rule.
+- Regression tests cover the exact `0.0.15-BT → 0.0.15.1-BT` case, the
+  neighbouring hotfix tags, and an end-to-end `UpdateManager.Check` with a
+  four-segment and a non-standard tag.
+
 ## [0.0.15.1-BT] - 2026-12-12
 
 A runaway loop wrote 48M identical rows into `server_logs`, and PostgreSQL's own log grew to 34 GB, until the server disk was full. This release bounds both and gives the operator the tools to reclaim space.
