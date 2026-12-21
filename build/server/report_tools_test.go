@@ -63,7 +63,7 @@ func TestPublishReportTool(t *testing.T) {
 	if resolve == nil {
 		t.Fatal("ToolResolve was not wired")
 	}
-	host, _ := s.hostTools()
+	host, _ := s.hostTools(context.Background())
 	kept := resolve(context.Background(), "unbound_custom_agent", host)
 	seen := map[string]bool{}
 	for _, tool := range kept {

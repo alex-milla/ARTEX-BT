@@ -17,8 +17,10 @@ build-only services the runner instantiates per task, and a plain `docker compos
 skips them (the first task then fails with `No such image: artex-egress-proxy:local`, #900).
 
 Open `http://localhost:8787`. The first visit to `/setup` asks for the one-time setup
-token printed at startup (`[auth] no admin password is set. Setup token for the /setup
-page: ...` in `server/auth.go`).
+token printed to the server's startup console (stderr). Compose collects this
+stream for the command above. The persisted application log only records that
+a token was issued. Remove the line containing the token before sharing
+startup logs or screenshots.
 
 From source (no embedded UI):
 
@@ -47,6 +49,9 @@ boundary and trusted proxies. No password or token value is ever logged there.
 | Trusted proxies for login rate limit | `ARTEX_TRUSTED_PROXIES` (comma-separated IPs/CIDRs; empty trusts none) | `server.ParseTrustedProxies` |
 | Target user agent | `ARTEX_TARGET_USER_AGENT` (applied by non-`off` noise profiles) | `egress.ProfileByName` |
 | Budgets | `ARTEX_TASK_BUDGET_TOKENS` / `_TURNS`, `ARTEX_INTENT_BUDGET_TOKENS` / `_TURNS` | `agent/budget.go` |
+| World model sidecar | `ARTEX_JEPA_MODE` (`off` default; `shadow`, `active`; any other value is a startup error), `ARTEX_JEPA_URL` and `ARTEX_JEPA_TOKEN` (required unless `off`; a token holding `$(` or `${` is a startup error), `ARTEX_JEPA_TIMEOUT` (`25ms`, `1ms` to `1s`), `ARTEX_JEPA_TAU_SURPRISE` (`1`) / `ARTEX_JEPA_TAU_UNCERTAIN` (`0.5`); see `docs/jepa.md` | `jepa.FromEnv` |
+| World model transition archive | `ARTEX_JEPA_RECORD` (`false` default; `true` appends to `<data dir>/jepa/transitions-YYYYMMDD.jsonl`, in every mode including `off` when set explicitly) | `jepa.FromEnv` |
+| OpenTelemetry traces | off unless `OTEL_EXPORTER_OTLP_ENDPOINT` or `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` is set (Compose passes these from `.env`); `OTEL_SDK_DISABLED=true` always wins. OTLP/HTTP only (`http/protobuf`, usually port 4318): a gRPC endpoint (port 4317, `OTEL_EXPORTER_OTLP_PROTOCOL=grpc`) does not work. `OTEL_EXPORTER_OTLP_HEADERS`, `OTEL_RESOURCE_ATTRIBUTES` and `OTEL_SERVICE_NAME` (`artex`) apply as usual. Reply text only with `OTEL_INSTRUMENTATION_GENAI_CAPTURE_CONTENT=SPAN_ONLY` or `SPAN_AND_EVENT` (`NO_CONTENT` default); model reasoning also needs `ARTEX_OTEL_CAPTURE_REASONING=true`. Attribute values capped by `OTEL_ATTRIBUTE_VALUE_LENGTH_LIMIT` (`16384` when unset or invalid) | `telemetry.Init` |
 | Live model judge test | `ARTEX_REVIEW_LIVE_CONFIG` (opt-in integration test only) | `server/intercept_live_test.go` |
 
 Agent profiles, providers, notifications and other runtime settings live in the database
@@ -100,6 +105,19 @@ Plan a short maintenance window for either rotation.
 - `GET /api/health` — liveness, build version and provider health.
 - `GET /api/logs`, `GET /api/logs/stream` — live backend log sink; the UI shows it under
   **System → Logs**. The startup snapshot line is here too.
+- At startup the log sink allows five seconds to restore the last 100 rows.
+  If stderr reports `[logsink] db restore`, the live stream still works and
+  the writer continues with queued entries. Each database insert has its own
+  five-second deadline. Match `[logsink] db write: timeout seq=…` or
+  `[logsink] db write: failed seq=…` to the live entry's `seq` within the same
+  process. Only `db_id` survives a restart. A timed-out insert may already
+  have committed, so the writer skips retries to avoid duplicate rows.
+  A full queue or shutdown can also leave gaps in persisted history.
+- `GET /api/logs/history` returns persisted entries oldest first. Use the first
+  entry's `db_id` as `before` to read the next older page while `has_more` is true.
+  The database read has a five-second timeout, including time spent waiting for
+  a connection. HTTP 504 indicates a timeout. For HTTP 500, check server stderr
+  for `[logsink] history read`. Disconnecting cancels the read.
 - `scripts/verify.sh` — reproduces the CI checks locally (gofmt, build, vet, tests,
   web type-check and unit tests, shellcheck, python checks). `--full` adds `-race` and
   the web static build; `--go-only` / `--web-only` narrow the run.

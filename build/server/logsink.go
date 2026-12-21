@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -24,28 +25,40 @@ type LogLine struct {
 	Text  string `json:"text"`
 }
 
-// dbWriteReq carries a log line to the async DB writer.
-type dbWriteReq struct {
-	seq int64
-	ll  LogLine
+// Keep the first sequence numbers available for history, even when startup
+// logs arrive before the database is ready. Published cursors never move.
+const logRestoreLimit = 100
+
+// Bound each log query independently, including time waiting for a connection.
+const logDatabaseTimeout = 5 * time.Second
+
+func logLineFromDB(row *db.DBLog) LogLine {
+	return LogLine{
+		DBID:  row.ID,
+		TS:    row.CreatedAt.Format(time.RFC3339),
+		Level: row.Level,
+		Tag:   row.Tag,
+		Text:  maskURLCredentials(row.Text), // Older rows may predate masking.
+	}
 }
 
 // logSinkT tees the standard logger into an in-memory ring buffer and fans new
 // lines out to SSE subscribers, so the UI can show a live backend log stream.
 // It still passes everything through to stderr (the terminal keeps working).
 type logSinkT struct {
-	mu   sync.Mutex
-	ring []LogLine
-	cap  int
-	seq  int64
-	subs map[chan LogLine]struct{}
-	out  io.Writer // passthrough (stderr)
+	mu    sync.Mutex
+	ring  []LogLine // Contiguous sequences ending at seq, including restored history.
+	first int       // Oldest slot. Zero until the ring is full and starts wrapping.
+	cap   int
+	seq   int64
+	subs  map[chan struct{}]struct{}
+	out   io.Writer // passthrough (stderr)
 
 	dbOnce sync.Once
-	dbCh   chan dbWriteReq // buffered async channel; nil until SetDB is called
+	dbCh   chan LogLine // buffered async channel; nil until SetDB is called
 }
 
-var logSink = &logSinkT{cap: 3000, subs: map[chan LogLine]struct{}{}, out: os.Stderr}
+var logSink = &logSinkT{cap: 3000, out: os.Stderr}
 
 // server_logs is pure history, so the writer bounds it on its own: identical
 // consecutive lines are collapsed after logsMaxRepeatedLines and the table is
@@ -66,104 +79,139 @@ func StartLogCapture() { log.SetOutput(logSink) }
 // SetDB wires a postgres DB into the sink once (idempotent). It:
 //  1. Restores the last 100 log rows from DB into the ring so the /logs page
 //     shows history immediately after restart.
-//  2. Starts an async goroutine that persists every subsequent log line to DB.
+//  2. Starts an async writer for subsequent lines until ctx is canceled.
 func (s *logSinkT) SetDB(ctx context.Context, pg *db.DB) {
-	if pg == nil {
+	if pg == nil || ctx.Err() != nil {
 		return
 	}
 	s.dbOnce.Do(func() {
-		ch := make(chan dbWriteReq, 2000)
+		ch := make(chan LogLine, 2000)
 		s.mu.Lock()
 		s.dbCh = ch
 		s.mu.Unlock()
 
-		// Restore last 100 rows from DB → prepend to ring as history context.
-		if logs, err := pg.RecentLogs(100); err == nil && len(logs) > 0 {
-			s.mu.Lock()
-			restored := make([]LogLine, 0, len(logs))
-			for _, l := range logs {
-				s.seq++
-				restored = append(restored, LogLine{
-					Seq:   s.seq,
-					DBID:  l.ID,
-					TS:    l.CreatedAt.Format(time.RFC3339),
-					Level: l.Level,
-					Tag:   l.Tag,
-					Text:  maskURLCredentials(l.Text), // rows written before the sink masked them
-				})
+		readCtx, cancel := context.WithTimeout(ctx, logDatabaseTimeout)
+		logs, err := pg.RecentLogsContext(readCtx, logRestoreLimit)
+		cancel()
+		if err != nil && ctx.Err() == nil {
+			fmt.Fprintf(s.out, "[logsink] db restore: %s\n", logFailureReason(err))
+		} else if len(logs) > 0 {
+			restored := make([]LogLine, len(logs))
+			for i, row := range logs {
+				restored[i] = logLineFromDB(row)
+				restored[i].Seq = int64(logRestoreLimit - len(logs) + i + 1)
 			}
-			// Prepend history before any in-memory startup logs already in ring.
-			s.ring = append(restored, s.ring...)
-			if len(s.ring) > s.cap {
-				s.ring = s.ring[len(s.ring)-s.cap:]
+			s.mu.Lock()
+			s.seq = max(s.seq, logRestoreLimit)
+			// Only a ring that has not wrapped can have room for older rows.
+			if n := min(len(restored), s.cap-len(s.ring)); n > 0 {
+				ring := make([]LogLine, n, s.cap)
+				copy(ring, restored[len(restored)-n:])
+				s.ring = append(ring, s.ring...)
 			}
 			s.mu.Unlock()
 		}
 
-		// Async writer: picks from channel and inserts into server_logs.
-		// Uses os.Stderr directly to report errors and avoids recursive log calls.
-		go func() {
-			lastKey := ""
-			repeats := 0
-			suppressed := 0
-			inserted := 0
-			writeErr := func(err error) { _, _ = os.Stderr.Write([]byte("[logsink] db write: " + err.Error() + "\n")) }
-			flushSuppressed := func() {
-				if suppressed == 0 {
-					return
-				}
-				n := suppressed
-				suppressed = 0
-				if _, err := pg.InsertLog("warn", logsSuppressedLogTag, fmt.Sprintf("[logsink] suppressed %d repeated log lines", n)); err != nil {
-					writeErr(err)
-				}
-			}
-			for {
-				select {
-				case req, ok := <-ch:
-					if !ok {
-						flushSuppressed()
-						return
-					}
-					key := req.ll.Level + "\x00" + req.ll.Tag + "\x00" + req.ll.Text
-					if key == lastKey {
-						repeats++
-						if repeats > logsMaxRepeatedLines {
-							suppressed++
-							continue
-						}
-					} else {
-						flushSuppressed()
-						lastKey = key
-						repeats = 0
-					}
-					id, err := pg.InsertLog(req.ll.Level, req.ll.Tag, req.ll.Text)
-					if err != nil {
-						writeErr(err)
-						continue
-					}
-					inserted++
-					if inserted%logsPruneEveryInserts == 0 {
-						if _, err := pg.PruneServerLogs(ctx, logsHardCapRows, time.Time{}); err != nil {
-							writeErr(err)
-						}
-					}
-					// Stamp DBID back into the ring entry so history pagination works.
-					s.mu.Lock()
-					for i := range s.ring {
-						if s.ring[i].Seq == req.seq {
-							s.ring[i].DBID = id
-							break
-						}
-					}
-					s.mu.Unlock()
-				case <-ctx.Done():
-					flushSuppressed()
-					return
-				}
-			}
-		}()
+		go s.persistLogs(ctx, pg, ch)
 	})
+}
+
+// Database errors can quote row contents. Only report a fixed reason and the
+// live cursor to stderr, bypassing the logger to avoid a recursive write.
+func logFailureReason(err error) string {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "timeout"
+	}
+	return "failed"
+}
+
+func (s *logSinkT) persistLogs(ctx context.Context, pg *db.DB, ch <-chan LogLine) {
+	defer func() {
+		s.mu.Lock()
+		s.dbCh = nil // stop retaining lines after the writer exits
+		s.mu.Unlock()
+	}()
+	// Fork additions: collapse identical consecutive lines and bound the table.
+	lastKey := ""
+	repeats := 0
+	suppressed := 0
+	inserted := 0
+	flushSuppressed := func() {
+		if suppressed == 0 {
+			return
+		}
+		n := suppressed
+		suppressed = 0
+		writeCtx, cancel := context.WithTimeout(context.Background(), logDatabaseTimeout)
+		defer cancel()
+		if _, err := pg.InsertLogContext(writeCtx, "warn", logsSuppressedLogTag, fmt.Sprintf("[logsink] suppressed %d repeated log lines", n)); err != nil {
+			fmt.Fprintf(s.out, "[logsink] db write: %s\n", logFailureReason(err))
+		}
+	}
+	defer flushSuppressed()
+	for ctx.Err() == nil {
+		select {
+		case <-ctx.Done():
+			return
+		case line, ok := <-ch:
+			if !ok {
+				return
+			}
+			key := line.Level + "\x00" + line.Tag + "\x00" + line.Text
+			if key == lastKey {
+				repeats++
+				if repeats > logsMaxRepeatedLines {
+					suppressed++
+					continue
+				}
+			} else {
+				flushSuppressed()
+				lastKey, repeats = key, 0
+			}
+			writeCtx, cancel := context.WithTimeout(ctx, logDatabaseTimeout)
+			id, err := pg.InsertLogContext(writeCtx, line.Level, line.Tag, line.Text)
+			cancel()
+			if err != nil {
+				if ctx.Err() != nil {
+					return
+				}
+				// A timeout may follow a commit. Retrying could duplicate the row.
+				fmt.Fprintf(s.out, "[logsink] db write: %s seq=%d\n", logFailureReason(err), line.Seq)
+				continue
+			}
+			inserted++
+			if inserted%logsPruneEveryInserts == 0 {
+				pruneCtx, pruneCancel := context.WithTimeout(ctx, logDatabaseTimeout)
+				if _, err := pg.PruneServerLogs(pruneCtx, logsHardCapRows, time.Time{}); err != nil {
+					fmt.Fprintf(s.out, "[logsink] db prune: %s\n", logFailureReason(err))
+				}
+				pruneCancel()
+			}
+			s.stampDBID(line.Seq, id)
+		}
+	}
+}
+
+// slot maps a logical offset from the oldest line to its backing slot.
+// The caller holds mu and supplies an offset in [0, len(s.ring)).
+func (s *logSinkT) slot(offset int) int {
+	i := s.first + offset
+	if i >= len(s.ring) {
+		i -= len(s.ring)
+	}
+	return i
+}
+
+// stampDBID makes persisted lines usable as pagination cursors. A slow insert
+// can finish after its line has already fallen out of the ring.
+func (s *logSinkT) stampDBID(seq, id int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.ring) == 0 || seq < s.ring[s.first].Seq || seq > s.seq {
+		return
+	}
+	i := s.slot(int(seq - s.ring[s.first].Seq))
+	s.ring[i].DBID = id
 }
 
 // urlCredentials matches scheme://user:password@ up to the last @ of the
@@ -193,56 +241,75 @@ func (s *logSinkT) Write(p []byte) (int, error) {
 
 func (s *logSinkT) add(l LogLine) {
 	s.mu.Lock()
-	s.seq++
+	defer s.mu.Unlock()
+	s.seq = max(s.seq, logRestoreLimit) + 1
 	l.Seq = s.seq
-	s.ring = append(s.ring, l)
-	if len(s.ring) > s.cap {
-		s.ring = s.ring[len(s.ring)-s.cap:]
+	if len(s.ring) < s.cap {
+		if s.ring == nil {
+			s.ring = make([]LogLine, 0, s.cap)
+		}
+		s.ring = append(s.ring, l)
+	} else if s.cap > 0 {
+		s.ring[s.first] = l
+		s.first++
+		if s.first == s.cap {
+			s.first = 0
+		}
 	}
-	ch := s.dbCh
-	// Fan-out stays under the lock. subscribe's cancel removes the channel and
-	// then closes it; a send on a closed channel panics even inside select, so
-	// the send and the close must not interleave. The send does not block: a
-	// full buffer drops the line.
+	// One pending wake-up covers all lines added before the next snapshot.
+	// Keep sends under mu so they cannot race with unsubscribe closing a channel.
 	for sub := range s.subs {
 		select {
-		case sub <- l:
+		case sub <- struct{}{}:
 		default:
 		}
 	}
-	s.mu.Unlock()
-
-	// Async DB write (non-blocking; drops if channel is full under extreme load).
-	if ch != nil {
-		select {
-		case ch <- dbWriteReq{seq: l.Seq, ll: l}:
-		default:
-		}
+	// Enqueue under the same lock so concurrent writers preserve sequence
+	// order. A nil or full queue never blocks the live stream.
+	select {
+	case s.dbCh <- l:
+	default:
 	}
 }
 
 // recent returns ring lines with Seq > since (capped to limit), and the latest seq.
 func (s *logSinkT) recent(since int64, limit int) (lines []LogLine, cursor int64) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	cursor = s.seq
-	if limit <= 0 || limit > s.cap {
-		limit = s.cap
-	}
-	for _, l := range s.ring {
-		if l.Seq > since {
-			lines = append(lines, l)
-		}
-	}
-	if len(lines) > limit {
-		lines = lines[len(lines)-limit:]
-	}
-	return lines, cursor
+	return s.readWindow(since, limit, 0)
 }
 
-func (s *logSinkT) subscribe() (<-chan LogLine, func()) {
-	ch := make(chan LogLine, 256)
+// readWindow selects the last tail unread lines, then copies at most batch
+// from the start of that window. Zero disables either bound. The cursor is
+// the ring head, which can be ahead of the last line in a partial batch.
+func (s *logSinkT) readWindow(since int64, tail, batch int) (lines []LogLine, cursor int64) {
 	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.ring) == 0 || since >= s.seq {
+		return nil, s.seq
+	}
+	start := 0
+	if first := s.ring[s.first].Seq; since >= first {
+		start = int(since-first) + 1
+	}
+	if tail > 0 {
+		start = max(start, len(s.ring)-tail)
+	}
+	count := len(s.ring) - start
+	if batch > 0 {
+		count = min(count, batch)
+	}
+	// Copy at most two spans to keep the result independent of future writes.
+	lines = make([]LogLine, count)
+	n := copy(lines, s.ring[s.slot(start):])
+	copy(lines[n:], s.ring)
+	return lines, s.seq
+}
+
+func (s *logSinkT) subscribe() (<-chan struct{}, func()) {
+	ch := make(chan struct{}, 1)
+	s.mu.Lock()
+	if s.subs == nil {
+		s.subs = make(map[chan struct{}]struct{})
+	}
 	s.subs[ch] = struct{}{}
 	s.mu.Unlock()
 	var once sync.Once
