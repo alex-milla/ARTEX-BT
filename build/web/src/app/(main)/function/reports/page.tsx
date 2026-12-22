@@ -22,7 +22,6 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
 import { intlLocale, t } from "@/i18n";
@@ -196,7 +195,7 @@ export default function ReportsPage() {
         <CardHeader className="flex-row flex-wrap items-center justify-between gap-3">
           <CardTitle className="flex items-center gap-2 text-sm">
             <FileTextIcon className="size-4" /> {t("Reports")}
-            <span className="text-muted-foreground font-normal">({total})</span>
+            <span className="font-normal text-muted-foreground">({total})</span>
           </CardTitle>
           <div className="flex items-center gap-2">
             <Button variant="outline" size="sm" onClick={() => setImportOpen(true)}>
@@ -216,13 +215,13 @@ export default function ReportsPage() {
         <CardContent className="flex flex-col gap-3">
           <div className="flex flex-wrap items-center gap-2">
             <div className="relative w-full max-w-xs">
-              <SearchIcon className="text-muted-foreground pointer-events-none absolute top-1/2 left-2 size-4 -translate-y-1/2" />
+              <SearchIcon className="pointer-events-none absolute start-2 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
               <Input
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 onKeyDown={(e) => e.key === "Enter" && setSearch(query)}
                 placeholder={t("Search reports")}
-                className="pl-8"
+                className="ps-8"
               />
             </div>
             <Select value={kind} onValueChange={setKind}>
@@ -249,13 +248,13 @@ export default function ReportsPage() {
                 <TableHead className="w-32">{t("Kind")}</TableHead>
                 <TableHead className="w-48">{t("Target")}</TableHead>
                 <TableHead className="w-40">{t("Created")}</TableHead>
-                <TableHead className="w-24 text-right">{t("Actions")}</TableHead>
+                <TableHead className="w-24 text-end">{t("Actions")}</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
               {reports.length === 0 && (
                 <TableRow>
-                  <TableCell colSpan={5} className="text-muted-foreground py-10 text-center text-sm">
+                  <TableCell colSpan={5} className="py-10 text-center text-muted-foreground text-sm">
                     {loading ? t("Loading…") : t("No reports yet")}
                   </TableCell>
                 </TableRow>
@@ -266,19 +265,19 @@ export default function ReportsPage() {
                     <button
                       type="button"
                       onClick={() => open(r.id)}
-                      className="flex max-w-md items-center gap-2 text-left hover:underline"
+                      className="flex max-w-md items-center gap-2 text-start hover:underline"
                     >
                       <FileTextIcon className="size-4 shrink-0 text-blue-500" />
                       <span className="truncate font-medium">{r.title}</span>
                     </button>
-                    {r.summary && <div className="text-muted-foreground truncate text-xs">{r.summary}</div>}
+                    {r.summary && <div className="truncate text-muted-foreground text-xs">{r.summary}</div>}
                   </TableCell>
                   <TableCell>
                     <span className={cn("rounded px-2 py-0.5 text-xs", kindClass(r.kind))}>
                       {KIND_OPTIONS.find((o) => o.value === r.kind)?.label ?? r.kind}
                     </span>
                   </TableCell>
-                  <TableCell className="text-muted-foreground truncate text-xs">{r.target || "—"}</TableCell>
+                  <TableCell className="truncate text-muted-foreground text-xs">{r.target || "—"}</TableCell>
                   <TableCell className="text-muted-foreground text-xs">{fmtTime(r.created_at)}</TableCell>
                   <TableCell>
                     <div className="flex items-center justify-end gap-1">
@@ -300,7 +299,7 @@ export default function ReportsPage() {
                       <Button
                         variant="ghost"
                         size="icon"
-                        className="text-destructive size-7"
+                        className="size-7 text-destructive"
                         title={t("Delete")}
                         onClick={() => remove(r)}
                       >
@@ -319,14 +318,14 @@ export default function ReportsPage() {
         <DialogContent className="flex h-[min(92dvh,960px)] w-[min(96vw,1200px)] max-w-none flex-col gap-0 overflow-hidden p-0 sm:max-w-none">
           {detail && (
             <>
-              <DialogHeader className="border-b px-6 py-4 pr-12">
+              <DialogHeader className="border-b px-6 py-4 pe-12">
                 <DialogTitle className="flex items-center gap-2 truncate font-mono text-sm">
                   <FileTextIcon className="size-4 shrink-0" />
                   <span className="truncate" title={detail.title}>
                     {detail.title}
                   </span>
                 </DialogTitle>
-                <div className="text-muted-foreground flex flex-wrap gap-3 text-xs">
+                <div className="flex flex-wrap gap-3 text-muted-foreground text-xs">
                   <span>{fmtTime(detail.created_at)}</span>
                   {detail.target && <span>{detail.target}</span>}
                   {detail.source_path && <span>{detail.source_path}</span>}
@@ -384,7 +383,7 @@ export default function ReportsPage() {
                 <div className="min-h-0 flex-1 overflow-auto p-6">
                   <div className="mx-auto w-full max-w-4xl">
                     {raw ? (
-                      <pre className="rounded-md bg-muted/70 p-4 font-mono text-xs whitespace-pre-wrap">
+                      <pre className="whitespace-pre-wrap rounded-md bg-muted/70 p-4 font-mono text-xs">
                         {detail.content}
                       </pre>
                     ) : (
@@ -454,9 +453,9 @@ export default function ReportsPage() {
               <Label>{t("Found Markdown files")}</Label>
               <div className="max-h-40 overflow-auto rounded-md border">
                 {loadingFiles ? (
-                  <div className="text-muted-foreground p-3 text-xs">{t("Loading…")}</div>
+                  <div className="p-3 text-muted-foreground text-xs">{t("Loading…")}</div>
                 ) : importFiles.length === 0 ? (
-                  <div className="text-muted-foreground p-3 text-xs">{t("No Markdown files found")}</div>
+                  <div className="p-3 text-muted-foreground text-xs">{t("No Markdown files found")}</div>
                 ) : (
                   importFiles.map((f) => (
                     <button
@@ -464,12 +463,12 @@ export default function ReportsPage() {
                       type="button"
                       onClick={() => setImportPath(f.path)}
                       className={cn(
-                        "flex w-full items-center justify-between gap-2 px-2 py-1.5 text-left text-xs hover:bg-accent",
+                        "flex w-full items-center justify-between gap-2 px-2 py-1.5 text-start text-xs hover:bg-accent",
                         importPath === f.path && "bg-accent",
                       )}
                     >
                       <span className="truncate font-mono">{f.path}</span>
-                      <span className="text-muted-foreground flex shrink-0 items-center gap-2">
+                      <span className="flex shrink-0 items-center gap-2 text-muted-foreground">
                         {f.conversation_id ? `conv-${f.conversation_id}` : f.task_id ? `task-${f.task_id}` : ""}
                         {f.imported && <span className="text-emerald-600">{t("Imported")}</span>}
                       </span>

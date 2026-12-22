@@ -10,8 +10,6 @@
 //
 // To translate the UI into another language, add locales/<code>.json and register it below.
 
-import zhCN from "./locales/zh-CN.json";
-
 export type Locale = "en" | "zh-CN";
 
 // Used when nothing is saved and the browser language is not one of LOCALES,
@@ -25,9 +23,10 @@ export const LOCALES: { code: Locale; label: string }[] = [
 
 const STORAGE_KEY = "artex.locale";
 
-const DICTIONARIES: Record<Locale, Record<string, string>> = {
-  en: {},
-  "zh-CN": zhCN as Record<string, string>,
+type Dictionary = Record<string, string>;
+
+const DICTIONARIES: Record<Exclude<Locale, "en">, () => Promise<{ default: Dictionary }>> = {
+  "zh-CN": () => import("./locales/zh-CN.json"),
 };
 
 const INTL_LOCALES: Record<Locale, string> = {
@@ -47,7 +46,11 @@ function detectLocale(): Locale {
   }
   for (const lang of window.navigator.languages ?? [window.navigator.language]) {
     const tag = lang?.toLowerCase();
-    const base = tag?.split("-")[0];
+    if (!tag) continue;
+    const base = tag.split("-")[0];
+    if (base === "zh") {
+      return "zh-CN";
+    }
     // Prefer a full BCP 47 match, then the available locale for that language.
     const match =
       LOCALES.find((l) => l.code.toLowerCase() === tag) ??
@@ -59,12 +62,22 @@ function detectLocale(): Locale {
 
 export const locale: Locale = detectLocale();
 
-if (typeof document !== "undefined") document.documentElement.lang = locale;
-
 /** BCP 47 tag for Intl / toLocaleString calls, e.g. date.toLocaleString(intlLocale). */
 export const intlLocale = INTL_LOCALES[locale];
 
-const dict = DICTIONARIES[locale];
+async function loadDictionary(): Promise<Dictionary | null> {
+  if (locale === "en") return {};
+  try {
+    return (await DICTIONARIES[locale]()).default;
+  } catch {
+    return null;
+  }
+}
+
+const loaded = await loadDictionary();
+const dict = loaded ?? {};
+
+if (typeof document !== "undefined") document.documentElement.lang = loaded ? locale : "en";
 
 export type TVars = Record<string, string | number>;
 

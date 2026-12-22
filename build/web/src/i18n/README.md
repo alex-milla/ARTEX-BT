@@ -1,5 +1,7 @@
 # UI localization
 
+[Deutsch](README.de.md)
+
 English source text is the translation key. `t(key, vars)` is shared by React
 components, module constants, toasts and non-React helpers; missing keys fall back
 to English. Keep keys, `{name}` placeholders, HTML formatting tags, Go template
@@ -8,10 +10,16 @@ actions and literal command/API examples intact when adding translations.
 The registered locales are English (`en`) and Simplified Chinese (`zh-CN`).
 The Preferences language control renders `LOCALES` directly. A saved
 `artex.locale` browser preference takes priority over browser language detection;
-otherwise an exact language tag, then its base language, is matched. Chinese
-browser variants use the available Simplified Chinese dictionary. Static export
+otherwise an exact language tag, then its base language, is matched. Chinese tags
+with the Traditional script or the Taiwan, Hong Kong or Macao locale use
+`zh-TW`; the other Chinese tags use `zh-CN`. Static export
 and unsupported languages retain the English default. Switching language saves
 the preference and reloads the page, following the existing module-level design.
+
+Each dictionary is a separate file, and the browser downloads only the active one.
+`index.ts` waits for it before any module that calls `t()` runs, so module
+constants are translated too. English needs no dictionary. If the download fails,
+the UI stays in English until the next page load.
 
 To add a locale, add `locales/<code>.json` and register it in `Locale`, `LOCALES`,
 `DICTIONARIES` and `INTL_LOCALES` in `index.ts`. Date/number formatting uses

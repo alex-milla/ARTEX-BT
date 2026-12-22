@@ -243,7 +243,7 @@ export default function SystemUpdatePage() {
     <div className="flex flex-1 flex-col gap-4 md:gap-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl font-semibold tracking-tight">{t("System Update")}</h1>
+          <h1 className="font-semibold text-xl tracking-tight">{t("System Update")}</h1>
           <p className="text-muted-foreground text-sm">
             {t("GitHub Release binary")} · {t("Source branch build")}
           </p>
@@ -306,7 +306,7 @@ export default function SystemUpdatePage() {
               </Button>
             </div>
           </div>
-          <div className="md:col-span-2 flex justify-end">
+          <div className="flex justify-end md:col-span-2">
             <Button onClick={() => saveConfig()} disabled={!loaded || busy || !repo.trim()}>
               <SaveIcon /> {t("Save")}
             </Button>
@@ -382,7 +382,7 @@ export default function SystemUpdatePage() {
           )}
           {status?.release_notes && (
             <details className="rounded-md border p-2">
-              <summary className="cursor-pointer text-sm font-medium">{t("Release notes")}</summary>
+              <summary className="cursor-pointer font-medium text-sm">{t("Release notes")}</summary>
               <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap font-mono text-xs">
                 {status.release_notes}
               </pre>
@@ -400,9 +400,9 @@ export default function SystemUpdatePage() {
         </CardHeader>
         <CardContent>
           {running && (
-            <p className="mb-2 text-sm text-amber-600 dark:text-amber-400">{t("Update running — please wait")}</p>
+            <p className="mb-2 text-amber-600 text-sm dark:text-amber-400">{t("Update running — please wait")}</p>
           )}
-          {status?.job.error && <p className="mb-2 text-sm text-destructive">{status.job.error}</p>}
+          {status?.job.error && <p className="mb-2 text-destructive text-sm">{status.job.error}</p>}
           <pre
             className={cn(
               "max-h-72 overflow-auto rounded-md bg-muted/70 p-3 font-mono text-xs leading-relaxed",
@@ -425,13 +425,13 @@ export default function SystemUpdatePage() {
               <TableRow>
                 <TableHead>{t("Version")}</TableHead>
                 <TableHead>{t("Created")}</TableHead>
-                <TableHead className="w-24 text-right">{t("Actions")}</TableHead>
+                <TableHead className="w-24 text-end">{t("Actions")}</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
               {!status?.backups?.length && (
                 <TableRow>
-                  <TableCell colSpan={3} className="text-muted-foreground py-8 text-center text-sm">
+                  <TableCell colSpan={3} className="py-8 text-center text-muted-foreground text-sm">
                     {t("No backups yet")}
                   </TableCell>
                 </TableRow>
@@ -442,8 +442,8 @@ export default function SystemUpdatePage() {
                     {b.version || "—"}
                     {!b.has_binary && <span className="text-muted-foreground"> · —</span>}
                   </TableCell>
-                  <TableCell className="text-muted-foreground font-mono text-xs">{fmtTime(b.created_at)}</TableCell>
-                  <TableCell className="text-right">
+                  <TableCell className="font-mono text-muted-foreground text-xs">{fmtTime(b.created_at)}</TableCell>
+                  <TableCell className="text-end">
                     <Button variant="outline" size="sm" onClick={() => restore(b.name)} disabled={busy || running}>
                       <RotateCcwIcon /> {t("Restore")}
                     </Button>
@@ -497,7 +497,7 @@ export default function SystemUpdatePage() {
                     style={{ width: `${Math.min(100, storage.disk.used_percent)}%` }}
                   />
                 </div>
-                <span className="text-muted-foreground font-mono text-xs">{storage.disk.path}</span>
+                <span className="font-mono text-muted-foreground text-xs">{storage.disk.path}</span>
                 {storage.partial && (
                   <span className="text-amber-600 text-xs dark:text-amber-400">
                     {t("Disk read is partial: some sizes are a lower bound.")}
