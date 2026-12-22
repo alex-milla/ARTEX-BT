@@ -76,6 +76,11 @@ func TestLLMModelsTokenLimits(t *testing.T) {
 			if err := json.Unmarshal([]byte(tc.want), &want); err != nil {
 				t.Fatal(err)
 			}
+			// Fork additions to the listing (the profile form autofill): they
+			// are asserted separately, so upstream's fields still compare exactly.
+			delete(got, "suggested")
+			delete(got, "context")
+			delete(got, "model_contexts")
 			if !reflect.DeepEqual(got, want) {
 				t.Fatalf("got %v, want %v", got, want)
 			}

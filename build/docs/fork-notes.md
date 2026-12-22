@@ -75,15 +75,15 @@ PID. That covers a standalone install with no systemd hook, a run under
 `start.sh`, and a restart command that returns without replacing the process. The
 GUI waits for `/api/health` to report the new version and reloads itself.
 
-## Migrations: reports moved to `0033`
+## Migrations: reports moved to `0050`
 
-The reports migration shipped as `0018_reports.sql`, then as `0027_reports.sql`.
-Upstream has since added `0027`..`0032`, so the file is now
-`0033_reports.sql` and the numbering stays a single contiguous sequence. On
+The reports migration shipped as `0018_reports.sql`, then `0027_reports.sql`,
+then `0033_reports.sql`. Upstream has since added `0033`..`0049`, so the file is
+now `0050_reports.sql` and the numbering stays a single contiguous sequence. On
 startup `applyMigrations` renumbers the stored row of an existing install (from
-either old name, same file, same checksum) and then applies the upstream backlog
-`0027`..`0032`. An install created by `0.0.2-BT`..`0.0.14-BT` upgrades without
-manual database work.
+any old name, same file, same checksum) and then applies the upstream backlog.
+An install created by `0.0.2-BT`..`0.0.16-BT` upgrades without manual database
+work.
 
 The recorded checksum is compared against the file with both LF and CRLF line
 endings, so a release built from a Windows checkout (CRLF embedded) and one built
@@ -103,6 +103,7 @@ instead of looping forever, the failure that once wrote 48M log rows.
 
 ## Localisation
 
-Only `en` (source) and `zh-CN` are shipped. Upstream's `tr`, `vi` and `pt-BR`
-dictionaries are not included; every upstream key is mirrored into `zh-CN`, and
-`npm run test:i18n` enforces parity for the two shipped locales.
+Only `en` (source) and `zh-CN` are shipped. Upstream's `es`, `fr`, `id`,
+`pt-BR`, `tr`, `vi` and `zh-TW` dictionaries are not included; every upstream
+key is mirrored into `zh-CN`, and `npm run test:i18n` enforces parity for the two
+shipped locales.

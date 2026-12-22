@@ -2410,8 +2410,6 @@ func (s *Server) pgSaveProfile(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	// Editing a profile rebuilds any task pinned to it on its next round.
-	s.invalidateProfileAgents()
 	// Even a standby edit can change the active failover chain.
 	writeJSON(w, 200, map[string]any{
 		"id":                      id,
@@ -3083,9 +3081,10 @@ func (s *Server) pgListModels(w http.ResponseWriter, r *http.Request) {
 	// the model list only on their OpenAI-format path — so for anthropic we fall
 	// back to the OpenAI endpoint at the stripped root.
 	type candidate struct {
-		url    string
-		hdr    http.Header
-		format string // "" = OpenAI-style {"data":[...]}, "ollama-tags" = {"models":[{"name":...}]}
+		url       string
+		hdr       http.Header
+		format    string // "" = OpenAI-style {"data":[...]}, "ollama-tags" = {"models":[{"name":...}]}
+		on404Only bool   // try only after an earlier candidate answered 404 (native list absent)
 	}
 	bearerHdr := func() http.Header {
 		h := http.Header{}
@@ -3108,7 +3107,7 @@ func (s *Server) pgListModels(w http.ResponseWriter, r *http.Request) {
 			baseURL = "https://api.openai.com/v1"
 		}
 		b := strings.TrimRight(strings.TrimSuffix(strings.TrimSuffix(baseURL, "/chat/completions"), "/responses"), "/")
-		candidates = append(candidates, candidate{b + "/models", bearerHdr(), ""})
+		candidates = append(candidates, candidate{b + "/models", bearerHdr(), "", false})
 	case "ollama":
 		// OpenAI-compatible list at {base}/v1/models. Tolerate base URLs with or
 		// without the /v1 suffix (and a full endpoint URL). No auth needed; when a
@@ -3124,21 +3123,21 @@ func (s *Server) pgListModels(w http.ResponseWriter, r *http.Request) {
 		if apiKey != "" {
 			hdr.Set("Authorization", "Bearer "+apiKey)
 		}
-		candidates = append(candidates, candidate{b + "/models", hdr, ""})
+		candidates = append(candidates, candidate{b + "/models", hdr, "", false})
 		// Ollama's native tag list is a second source when /v1/models is absent.
-		candidates = append(candidates, candidate{strings.TrimSuffix(b, "/v1") + "/api/tags", http.Header{}, "ollama-tags"})
+		candidates = append(candidates, candidate{strings.TrimSuffix(b, "/v1") + "/api/tags", http.Header{}, "ollama-tags", true})
 	default: // anthropic
 		if baseURL == "" {
 			baseURL = "https://api.anthropic.com"
 		}
 		b := strings.TrimRight(strings.TrimSuffix(baseURL, "/v1/messages"), "/")
-		candidates = append(candidates, candidate{b + "/v1/models", anthropicHdr(), ""})
+		candidates = append(candidates, candidate{b + "/v1/models", anthropicHdr(), "", false})
 		// Fallback for Anthropic-compatible third parties whose model list lives on
 		// the OpenAI path: strip a trailing /anthropic and try the OpenAI endpoint.
 		if root := strings.TrimRight(strings.TrimSuffix(b, "/anthropic"), "/"); root != b {
 			candidates = append(candidates,
-				candidate{root + "/models", bearerHdr(), ""},
-				candidate{root + "/v1/models", bearerHdr(), ""},
+				candidate{root + "/models", bearerHdr(), "", false},
+				candidate{root + "/v1/models", bearerHdr(), "", false},
 			)
 		}
 	}
@@ -3182,7 +3181,11 @@ func (s *Server) pgListModels(w http.ResponseWriter, r *http.Request) {
 	// Try each candidate; return the first that yields a non-empty model list.
 	var lastErr string
 	emptyOK := false
+	saw404 := false
 	for i, c := range candidates {
+		if c.on404Only && !saw404 {
+			continue
+		}
 		if i > 0 && !defaultOllama {
 			if _, err := guard.validateURL(r.Context(), c.url, "endpoint"); err != nil {
 				writeJSON(w, 200, map[string]any{"ok": false, "error": err.Error()})
@@ -3207,6 +3210,9 @@ func (s *Server) pgListModels(w http.ResponseWriter, r *http.Request) {
 		}
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 		resp.Body.Close()
+		if resp.StatusCode == http.StatusNotFound {
+			saw404 = true
+		}
 		if resp.StatusCode != http.StatusOK {
 			// The status only: echoing the body would let the caller read what
 			// any host this endpoint can reach answers.

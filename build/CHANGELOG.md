@@ -2,6 +2,50 @@
 
 All notable changes to this project are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.0.17-BT] - 2026-12-22
+
+Upstream integration: the 562 commits of `BaaRai/ARTEX` after `38c7759` (through
+`de50113`, release `v0.7.2` + `[Unreleased]`) are merged into the fork, keeping
+every ARTEX-BT feature.
+
+### Added
+
+- **All upstream features since the last sync**, including the Linux Landlock
+  worker filesystem policy, opt-in OpenTelemetry traces for LLM calls, the
+  optional JEPA world-model sidecar (`ARTEX_JEPA_MODE=off` by default), the Bash
+  hot-loop preemption at the recording proxy, wire attack compilers v2
+  (`RaceHTTP` rounds, `RawHTTP` `desync_probe`), the Helm install guide, proxy
+  pool health checks, Slack/Teams improvements, Dreamer background memory and the
+  traffic causal-signal analysis.
+
+### Changed
+
+- **Upstream migrations 0033..0049 are applied.** The fork's reports migration
+  moved from `0033_reports.sql` to `0050_reports.sql`; an existing install that
+  recorded it as `0018`, `0027` or `0033` is renumbered in place at startup
+  before the upstream backlog runs, so no data is lost.
+- **Upstream default changes to review after the update** (they apply to
+  existing installations too):
+  - **Traffic capture and Agent Auto Traffic Binding are on by default.** They
+    cost disk and tokens; turn them off in System Settings if not wanted, and
+    set a traffic retention window.
+  - **Turbo mode is on by default for new tasks.** A Turbo task auto-accepts
+    the target and interception approval requests inside the scope the operator
+    approved; block rules still refuse. Turn it off on tasks where an operator
+    answers CAPTCHAs or one-time codes.
+  - **Landlock** applies to worker commands (`ARTEX_LANDLOCK=enforce`; it warns
+    and continues when unavailable, `required` fails closed, `off` disables it).
+- **Language policy unchanged**: the console ships English and Simplified
+  Chinese; upstream's `es`, `fr`, `id`, `pt-BR`, `tr`, `vi` and `zh-TW` locales
+  are not registered.
+
+### Fixed
+
+- **The fork's features were kept through the merge**: published Reports (tools,
+  API, page, Send to Reports), System Update with Disk & Storage, the per-profile
+  Context mode selector with Local/Cloud badges, the cache-prefix window
+  heuristic, and the bounded log writer with the side-question retry guard.
+
 ## [0.0.16-BT] - 2026-12-12
 
 Ported the LLM API compatibility rules from the reference design in `md/llm-api.md`, the ones that prevent real failures on local and hybrid servers.
